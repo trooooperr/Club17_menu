@@ -173,6 +173,7 @@ export async function POST(req) {
         billNo: "",
         businessDate: getISTBusinessDateStr(),
         tableNo: tableNum,
+        displayTableNo: String(tableNum),
         floor: orderFloor,
         items: [],
         subtotal: 0,
@@ -199,6 +200,7 @@ export async function POST(req) {
 
       const sessionInsert = await conn.db.collection("tablesessions").insertOne({
         tableNo: tableNum,
+        displayTableNo: String(tableNum),
         floor: orderFloor,
         activeOrderId: activeOrderId,
         status: "OPEN",
@@ -234,6 +236,7 @@ export async function POST(req) {
           billNo: "",
           businessDate: getISTBusinessDateStr(),
           tableNo: tableNum,
+          displayTableNo: String(tableNum),
           floor: orderFloor,
           items: [],
           subtotal: 0,
@@ -360,6 +363,7 @@ export async function POST(req) {
       kotNo,
       orderId: order._id,
       tableNo: tableNum,
+      displayTableNo: String(tableNum),
       floor: orderFloor,
       items: kotItems,
       status: 'PENDING',
