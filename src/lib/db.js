@@ -1,6 +1,15 @@
 import mongoose from "mongoose";
 
-const MONGODB_URI = process.env.POS_MONGODB_URI || process.env.MONGODB_URI;
+function sanitizeMongoUri(raw) {
+  if (!raw) return "";
+  return String(raw)
+    .trim()
+    .replace(/^(?:POS_MONGODB_URI|MONGODB_URI)\s*=\s*/i, "")
+    .replace(/^['"]|['"]$/g, "")
+    .trim();
+}
+
+const MONGODB_URI = sanitizeMongoUri(process.env.POS_MONGODB_URI || process.env.MONGODB_URI);
 
 if (!MONGODB_URI && process.env.NODE_ENV === "production") {
   console.warn("[DB] Warning: POS_MONGODB_URI is not set in environment variables.");
@@ -71,7 +80,7 @@ if (!posCached) {
 }
 
 export async function posDbConnect() {
-  let uri = process.env.POS_MONGODB_URI || process.env.MONGODB_URI;
+  let uri = sanitizeMongoUri(process.env.POS_MONGODB_URI || process.env.MONGODB_URI);
   if (!uri) {
     throw new Error("POS_MONGODB_URI environment variable is not defined");
   }
