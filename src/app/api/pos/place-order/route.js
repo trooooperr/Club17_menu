@@ -151,9 +151,10 @@ export async function POST(req) {
       }
     }
 
-    // Check if table has an active session
+    // Check if table has an active session on THIS floor
     let session = await conn.db.collection("tablesessions").findOne({
       tableNo: tableNum,
+      floor: orderFloor,
       status: { $ne: "COMPLETED" }
     });
 
@@ -233,6 +234,7 @@ export async function POST(req) {
           billNo: "",
           businessDate: getISTBusinessDateStr(),
           tableNo: tableNum,
+          floor: orderFloor,
           items: [],
           subtotal: 0,
           sgst: 0,
@@ -380,6 +382,7 @@ export async function POST(req) {
         name: item.name,
         quantity: item.quantity,
         price: item.price,
+        department: item.department || "kitchen",
         notes: item.notes || ""
       }))
     ];
@@ -455,9 +458,9 @@ export async function POST(req) {
 
 
 
-    // Notify the POS admin device to trigger the print dialog
+    // Notify the POS admin device to trigger the print dialog & refresh active table session
     if (!hasClearItem) {
-      await broadcastNewKOT(tableNum, kotNo, kotId);
+      await broadcastNewKOT(tableNum, kotNo, kotId, orderFloor);
     }
 
     return NextResponse.json({
@@ -481,7 +484,7 @@ export async function POST(req) {
  * Notifies the POS admin device that a new KOT has been placed (from the menu page),
  * so the print dialog opens automatically. Fires-and-forgets, never blocks the response.
  */
-async function broadcastNewKOT(tableNum, kotNo, kotId) {
+async function broadcastNewKOT(tableNum, kotNo, kotId, floor = "club") {
   try {
     const socketUrl = process.env.POS_SOCKET_URL || process.env.NEXT_PUBLIC_POS_SOCKET_URL || "http://localhost:3000";
     const { io } = await import("socket.io-client");
@@ -496,11 +499,14 @@ async function broadcastNewKOT(tableNum, kotNo, kotId) {
         tempSocket.emit("admin-broadcast", {
           event: "NEW_KOT",
           tableNumber: tableNum,
+          floor,
           kotNo,
           kotId: kotId ? kotId.toString() : undefined
         });
         tempSocket.emit("admin-broadcast", {
-          event: "REFRESH_MENU"
+          event: "TABLE_SESSION_UPDATED",
+          tableNo: tableNum,
+          floor
         });
         setTimeout(() => {
           tempSocket.disconnect();
