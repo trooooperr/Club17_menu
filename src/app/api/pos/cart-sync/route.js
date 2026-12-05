@@ -58,6 +58,8 @@ export async function POST(req) {
   try {
     const body = await req.json();
     const { tableNumber, customerName, customerMobile, activeCart } = body;
+    const rawFloor = (body.floor || "club").toLowerCase();
+    const orderFloor = ["maaistaa", "club", "rooftop"].includes(rawFloor) ? rawFloor : "club";
 
     if (!tableNumber) {
       return NextResponse.json({ success: false, error: "Table number is required" }, { status: 400 });
@@ -70,9 +72,10 @@ export async function POST(req) {
 
     const conn = await posDbConnect();
 
-    // Check if table has an active session
+    // Check if table has an active session on THIS floor
     let session = await conn.db.collection("tablesessions").findOne({
       tableNo: tableNum,
+      floor: orderFloor,
       status: { $ne: "COMPLETED" }
     });
 
@@ -83,6 +86,8 @@ export async function POST(req) {
           billNo: "",
           businessDate: getISTBusinessDateString(new Date()),
           tableNo: tableNum,
+          displayTableNo: String(tableNum),
+          floor: orderFloor,
           items: [],
           subtotal: 0,
           sgst: 0,
@@ -105,6 +110,8 @@ export async function POST(req) {
 
         const sessionInsert = await conn.db.collection("tablesessions").insertOne({
           tableNo: tableNum,
+          displayTableNo: String(tableNum),
+          floor: orderFloor,
           activeOrderId: orderInsert.insertedId,
           status: "OPEN",
           kotIds: [],
@@ -169,6 +176,31 @@ export async function POST(req) {
           { $set: { pendingItems: [], lastActivityAt: new Date() } }
         );
       }
+    }
+
+    // Broadcast live cart update to POS so items show immediately before KOT is sent
+    try {
+      const socketUrl = process.env.POS_SOCKET_URL || process.env.NEXT_PUBLIC_POS_SOCKET_URL || "http://localhost:3000";
+      const { io } = await import("socket.io-client");
+      const tempSocket = io(socketUrl, {
+        transports: ["websocket"],
+        reconnection: false,
+        timeout: 2500
+      });
+      await new Promise((resolve) => {
+        tempSocket.on("connect", () => {
+          tempSocket.emit("admin-broadcast", {
+            event: "TABLE_SESSION_UPDATED",
+            tableNo: tableNum,
+            floor: orderFloor
+          });
+          setTimeout(() => { tempSocket.disconnect(); resolve(); }, 150);
+        });
+        tempSocket.on("connect_error", () => resolve());
+        setTimeout(resolve, 2500);
+      });
+    } catch {
+      // non-blocking
     }
 
     return NextResponse.json({

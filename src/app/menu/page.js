@@ -198,7 +198,7 @@ function MenuContent() {
   const fetchTableAndOrderStatus = async () => {
     if (!tableNumber) return;
     try {
-      const res = await fetch(`/api/pos/table-status?table=${tableNumber}`);
+      const res = await fetch(`/api/pos/table-status?table=${tableNumber}&floor=${encodeURIComponent(floor || "club")}`);
       const data = await res.json();
       if (data.success) {
         const prevStatus = prevTableStatusRef.current;
@@ -329,6 +329,7 @@ function MenuContent() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             tableNumber,
+            floor: floor || "club",
             customerName: customerName || undefined,
             customerMobile: customerMobile || undefined,
             activeCart: updatedCart
@@ -440,6 +441,7 @@ function MenuContent() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         tableNumber,
+        floor: floor || "club",
         customerName: trimmedName,
         customerMobile: trimmedMobile
       })

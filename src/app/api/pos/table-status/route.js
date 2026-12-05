@@ -6,6 +6,8 @@ export async function GET(req) {
   try {
     const { searchParams } = new URL(req.url);
     const tableNumberStr = searchParams.get("table");
+    const rawFloor = (searchParams.get("floor") || "club").toLowerCase();
+    const orderFloor = ["maaistaa", "club", "rooftop"].includes(rawFloor) ? rawFloor : "club";
 
     if (!tableNumberStr) {
       return NextResponse.json({ success: false, error: "Table number is required" }, { status: 400 });
@@ -18,9 +20,10 @@ export async function GET(req) {
 
     const conn = await posDbConnect();
     
-    // Find active table session from POS database
+    // Find active table session from POS database scoped by floor
     const session = await conn.db.collection("tablesessions").findOne({
       tableNo: tableNumber,
+      floor: orderFloor,
       status: { $ne: "COMPLETED" }
     });
 
