@@ -20,7 +20,20 @@ function MenuContent() {
   const floor = ["maaistaa", "club", "rooftop"].includes(floorParam?.toLowerCase())
     ? floorParam.toLowerCase()
     : "club";
-  const [tableNumber, setTableNumber] = useState(null);
+  const activeTableNum = tableParam ? (parseInt(tableParam, 10) || null) : null;
+  const storageScope = `${floor}_t${activeTableNum || "default"}`;
+  const scopeKeys = (scope = storageScope) => ({
+    name: `humtum_cust_name_${scope}`,
+    mobile: `humtum_cust_mobile_${scope}`,
+    time: `humtum_cust_registered_time_${scope}`,
+    order: `humtum_active_order_${scope}`,
+    cart: `humtum_cart_${scope}`
+  });
+
+  const [tableNumber, setTableNumber] = useState(activeTableNum);
+  const loadedScopeRef = useRef(null);
+  const [recentTabletTables, setRecentTabletTables] = useState([]);
+  const [serverGuest, setServerGuest] = useState(null);
 
   // Bottom Nav Tabs: "kitchen", "bar", "cart", "history"
   const [activeTab, setActiveTab] = useState("kitchen");
@@ -58,24 +71,26 @@ function MenuContent() {
   const [errorMsg, setErrorMsg] = useState("");
   const [pendingItemToAdd, setPendingItemToAdd] = useState(null);
 
-  // Parse table parameter and load customer details from localStorage
+  // Parse table parameter and load per-table customer details, cart & active order from localStorage
   useEffect(() => {
-    if (tableParam) {
-      const parsed = parseInt(tableParam);
-      if (!isNaN(parsed)) {
-        setTableNumber(parsed);
-      }
-    }
+    const scope = storageScope;
+    const keys = scopeKeys(scope);
+    loadedScopeRef.current = null;
+    setTableNumber(activeTableNum);
+    setServerGuest(null);
+    setTableStatus("idle");
+    prevTableStatusRef.current = "idle";
+
     const tabParam = searchParams.get("tab");
     if (tabParam === "bar" || tabParam === "drinks") {
       setActiveTab("bar");
     }
-    
-    // Load local customer profile if exists and not expired (24 hours)
-    const savedName = localStorage.getItem("humtum_cust_name");
-    const savedMobile = localStorage.getItem("humtum_cust_mobile");
-    const savedTime = localStorage.getItem("humtum_cust_registered_time");
-    
+
+    // Load local customer profile for THIS specific floor + table only (expires after 24 hours)
+    const savedName = localStorage.getItem(keys.name);
+    const savedMobile = localStorage.getItem(keys.mobile);
+    const savedTime = localStorage.getItem(keys.time);
+
     const oneDayMs = 24 * 60 * 60 * 1000;
     const isStillValid = savedTime && (Date.now() - parseInt(savedTime, 10) < oneDayMs);
 
@@ -83,60 +98,81 @@ function MenuContent() {
       setCustomerName(savedName);
       setCustomerMobile(savedMobile);
       setIsRegistered(true);
+      setShowRegisterModal(false);
     } else {
-      localStorage.removeItem("humtum_cust_name");
-      localStorage.removeItem("humtum_cust_mobile");
-      localStorage.removeItem("humtum_cust_registered_time");
+      localStorage.removeItem(keys.name);
+      localStorage.removeItem(keys.mobile);
+      localStorage.removeItem(keys.time);
+      setCustomerName("");
+      setCustomerMobile("");
       setIsRegistered(false);
       setShowRegisterModal(true);
     }
-    // Load persisted active order if any (for refresh resilience)
-    const savedActiveOrder = localStorage.getItem("humtum_active_order");
+
+    // Load persisted active order for THIS table only
+    const savedActiveOrder = localStorage.getItem(keys.order);
     if (savedActiveOrder) {
       try {
         setActiveOrder(JSON.parse(savedActiveOrder));
       } catch (e) {
         console.error("Failed to parse persisted active order", e);
-        localStorage.removeItem("humtum_active_order");
+        localStorage.removeItem(keys.order);
+        setActiveOrder(null);
       }
+    } else {
+      setActiveOrder(null);
     }
-  }, [tableParam, searchParams]);
 
-  // Persist activeOrder changes to localStorage
+    // Load persisted cart for THIS table only
+    const savedCart = localStorage.getItem(keys.cart);
+    if (savedCart) {
+      try {
+        setCart(JSON.parse(savedCart));
+      } catch (e) {
+        console.error("Failed to parse persisted cart", e);
+        localStorage.removeItem(keys.cart);
+        setCart([]);
+      }
+    } else {
+      setCart([]);
+    }
+
+    // Load list of tables opened on this waiter tablet
+    try {
+      const list = JSON.parse(localStorage.getItem("humtum_tablet_tables") || "[]");
+      setRecentTabletTables(Array.isArray(list) ? list : []);
+    } catch {
+      setRecentTabletTables([]);
+    }
+
+    loadedScopeRef.current = scope;
+  }, [tableParam, floor, searchParams]);
+
+  // Persist activeOrder changes strictly for the currently loaded table
   useEffect(() => {
+    if (loadedScopeRef.current !== storageScope) return;
+    const keys = scopeKeys(storageScope);
     if (activeOrder) {
       try {
-        localStorage.setItem("humtum_active_order", JSON.stringify(activeOrder));
+        localStorage.setItem(keys.order, JSON.stringify(activeOrder));
       } catch (e) {
         console.error("Failed to persist active order", e);
       }
     } else {
-      localStorage.removeItem("humtum_active_order");
+      localStorage.removeItem(keys.order);
     }
-  }, [activeOrder]);
+  }, [activeOrder, storageScope]);
 
-  // Load persisted cart if any (for refresh resilience)
+  // Persist cart changes strictly for the currently loaded table
   useEffect(() => {
-    const savedCart = localStorage.getItem("humtum_cart");
-    if (savedCart) {
-      try {
-        const parsedCart = JSON.parse(savedCart);
-        setCart(parsedCart);
-      } catch (e) {
-        console.error("Failed to parse persisted cart", e);
-        localStorage.removeItem("humtum_cart");
-      }
-    }
-  }, []);
-
-  // Persist cart changes to localStorage
-  useEffect(() => {
+    if (loadedScopeRef.current !== storageScope) return;
+    const keys = scopeKeys(storageScope);
     try {
-      localStorage.setItem("humtum_cart", JSON.stringify(cart));
+      localStorage.setItem(keys.cart, JSON.stringify(cart));
     } catch (e) {
       console.error("Failed to persist cart", e);
     }
-  }, [cart]);
+  }, [cart, storageScope]);
 
   // Fetch Menu Items from Server
   const fetchMenu = async () => {
@@ -207,20 +243,37 @@ function MenuContent() {
         prevTableStatusRef.current = newStatus;
 
         if (newStatus === "busy") {
+          if (data.table.customerName || data.table.customerMobile) {
+            setServerGuest({
+              name: data.table.customerName || "Table Guest",
+              mobile: data.table.customerMobile || ""
+            });
+          } else {
+            setServerGuest(null);
+          }
           // If customer matches local session, keep them active
           if (customerMobile && data.table.customerMobile === customerMobile) {
             setIsRegistered(true);
           } else if (customerMobile && data.table.customerMobile && data.table.customerMobile !== customerMobile) {
-            // Table occupied by a different customer — lock out
+            // Table occupied by a different customer — prompt waiter/guest
             setIsRegistered(false);
           }
         } else if (newStatus === "idle" && prevStatus === "busy") {
-          // Table just became idle — bill was printed. Clear everything.
-          localStorage.removeItem("humtum_active_order");
-          localStorage.removeItem("humtum_cart");
+          // This table just became idle — bill was printed. Clear THIS table's scoped data only.
+          const keys = scopeKeys(storageScope);
+          localStorage.removeItem(keys.order);
+          localStorage.removeItem(keys.cart);
+          localStorage.removeItem(keys.name);
+          localStorage.removeItem(keys.mobile);
+          localStorage.removeItem(keys.time);
           setActiveOrder(null);
           setCart([]);
+          setCustomerName("");
+          setCustomerMobile("");
+          setServerGuest(null);
           setIsRegistered(false);
+        } else {
+          setServerGuest(null);
         }
         // If newStatus === "idle" and prevStatus was already "idle", do NOT touch the cart.
         // Customer may be browsing/adding items before placing first order.
@@ -275,22 +328,20 @@ function MenuContent() {
       }
     });
 
-    socket.on("ORDER_COMPLETED", () => {
-      console.log("ORDER_COMPLETED received, clearing status...");
-      // Clear persisted active order and cart immediately
-      localStorage.removeItem("humtum_active_order");
-      localStorage.removeItem("humtum_cart");
-      setActiveOrder(null);
-      setCart([]);
-      setTableStatus("idle");
-      prevTableStatusRef.current = "idle";
-      setIsRegistered(false);
+    socket.on("ORDER_COMPLETED", (payload) => {
+      // Only clear if event matches THIS table/floor (never wipe other tables on waiter tablet)
+      if (payload?.tableNo && tableNumber && Number(payload.tableNo) !== Number(tableNumber)) return;
+      if (payload?.floor && payload.floor.toLowerCase() !== floor) return;
+      console.log("ORDER_COMPLETED received for current table, refreshing status...");
+      if (tableNumber) {
+        fetchTableAndOrderStatus();
+      }
     });
 
     return () => {
       socket.disconnect();
     };
-  }, [tableNumber, customerMobile]);
+  }, [tableNumber, customerMobile, floor]);
 
   useEffect(() => {
     fetchMenu();
@@ -426,11 +477,24 @@ function MenuContent() {
 
     const trimmedName = customerName.trim();
     const trimmedMobile = customerMobile.trim();
+    const keys = scopeKeys(storageScope);
 
-    // Save to local storage
-    localStorage.setItem("humtum_cust_name", trimmedName);
-    localStorage.setItem("humtum_cust_mobile", trimmedMobile);
-    localStorage.setItem("humtum_cust_registered_time", Date.now().toString());
+    // Save strictly to THIS floor + table's localStorage keys so switching tables never overwrites other tables
+    localStorage.setItem(keys.name, trimmedName);
+    localStorage.setItem(keys.mobile, trimmedMobile);
+    localStorage.setItem(keys.time, Date.now().toString());
+    if (tableNumber) {
+      try {
+        const prevList = JSON.parse(localStorage.getItem("humtum_tablet_tables") || "[]");
+        const nextEntry = { tableNumber, floor, customerName: trimmedName };
+        const filtered = (Array.isArray(prevList) ? prevList : []).filter(
+          t => !(Number(t.tableNumber) === Number(tableNumber) && (t.floor || "club") === floor)
+        );
+        const updated = [nextEntry, ...filtered].slice(0, 12);
+        localStorage.setItem("humtum_tablet_tables", JSON.stringify(updated));
+        setRecentTabletTables(updated);
+      } catch {}
+    }
     setIsRegistered(true);
     setErrors({});
     setShowRegisterModal(false);
@@ -788,16 +852,85 @@ function MenuContent() {
               </p>
             </div>
           </div>
-          <div style={styles.tableBadge} className="table-badge">
-            <span style={styles.tableLabel} className="table-label">{floor.toUpperCase()}</span>
-            <span style={styles.tableNumVal} className="table-num-val">TABLE {tableNumber || "—"}</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button
+              type="button"
+              onClick={() => setShowRegisterModal(true)}
+              style={{
+                background: "rgba(255,255,255,0.08)",
+                border: "1px solid rgba(255,255,255,0.2)",
+                color: "#fff",
+                borderRadius: 8,
+                padding: "5px 9px",
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: "pointer"
+              }}
+              title="Change customer name & phone for this table"
+            >
+              {isRegistered && customerName ? customerName.split(" ")[0] : "Guest"} ✎
+            </button>
+            <div style={styles.tableBadge} className="table-badge">
+              <span style={styles.tableLabel} className="table-label">{floor.toUpperCase()}</span>
+              <span style={styles.tableNumVal} className="table-num-val">TABLE {tableNumber || "—"}</span>
+            </div>
           </div>
         </div>
+
+        {/* Multi-Table Switcher for Waiter Tablets */}
+        {recentTabletTables.length > 1 && (
+          <div style={{ display: "flex", gap: 6, overflowX: "auto", padding: "6px 0 2px", scrollbarWidth: "none" }}>
+            {recentTabletTables.map(rt => {
+              const isCur = Number(rt.tableNumber) === Number(tableNumber) && (rt.floor || "club") === floor;
+              return (
+                <a
+                  key={`${rt.floor}_${rt.tableNumber}`}
+                  href={`/menu?table=${rt.tableNumber}&floor=${encodeURIComponent(rt.floor || "club")}`}
+                  style={{
+                    flexShrink: 0,
+                    padding: "4px 10px",
+                    borderRadius: 16,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    textDecoration: "none",
+                    border: isCur ? "1.5px solid #f59e0b" : "1px solid rgba(255,255,255,0.18)",
+                    background: isCur ? "rgba(245,158,11,0.18)" : "rgba(255,255,255,0.05)",
+                    color: isCur ? "#fbbf24" : "#cbd5e1"
+                  }}
+                >
+                  {(rt.floor || "club").toUpperCase()} T{rt.tableNumber} · {rt.customerName?.split(" ")[0] || "Guest"}
+                </a>
+              );
+            })}
+          </div>
+        )}
         
         {/* Real-time occupied table check banner */}
         {tableNumber && tableStatus === "busy" && !isRegistered && (
           <div style={styles.occupiedBanner}>
-            ⚠️ Table is busy. If you are seated here, tap "Orders" or fill in Customer Details in "Cart".
+            <span>⚠️ Table is busy{serverGuest?.name ? ` (${serverGuest.name})` : ""}. Tap &quot;Cart&quot; to set customer or resume table guest.</span>
+            {serverGuest?.name && serverGuest?.mobile && (
+              <button
+                type="button"
+                onClick={() => {
+                  const keys = scopeKeys(storageScope);
+                  localStorage.setItem(keys.name, serverGuest.name);
+                  localStorage.setItem(keys.mobile, serverGuest.mobile);
+                  localStorage.setItem(keys.time, Date.now().toString());
+                  setCustomerName(serverGuest.name);
+                  setCustomerMobile(serverGuest.mobile);
+                  setIsRegistered(true);
+                  setShowRegisterModal(false);
+                }}
+                style={{
+                  marginLeft: 8, padding: "3px 8px", borderRadius: 6,
+                  border: "1px solid #f59e0b", background: "#f59e0b", color: "#000",
+                  fontSize: 11, fontWeight: 800, cursor: "pointer"
+                }}
+              >
+                Use {serverGuest.name}
+              </button>
+            )}
           </div>
         )}
       </header>
@@ -1194,15 +1327,38 @@ function MenuContent() {
         <div style={styles.modalBackdrop} className="menu-modal-backdrop">
           <div style={styles.modalContent} className="menu-modal-content">
             <div style={styles.modalHeader}>
-              <h3 style={styles.modalTitle}>Table Registration</h3>
-              {isRegistered && (
+              <h3 style={styles.modalTitle}>Table {tableNumber || ""} Registration ({floor.toUpperCase()})</h3>
+              {(isRegistered || tableNumber) && (
                 <button onClick={() => setShowRegisterModal(false)} style={styles.closeModalBtn}>×</button>
               )}
             </div>
             
             <p style={styles.modalDesc}>
-              Please enter your contact details to lock Table {tableNumber || ""} and send the KOT.
+              Enter customer details specifically for Table {tableNumber || ""} ({floor.toUpperCase()}) to send KOTs.
             </p>
+
+            {serverGuest?.name && serverGuest?.mobile && (
+              <button
+                type="button"
+                onClick={() => {
+                  const keys = scopeKeys(storageScope);
+                  localStorage.setItem(keys.name, serverGuest.name);
+                  localStorage.setItem(keys.mobile, serverGuest.mobile);
+                  localStorage.setItem(keys.time, Date.now().toString());
+                  setCustomerName(serverGuest.name);
+                  setCustomerMobile(serverGuest.mobile);
+                  setIsRegistered(true);
+                  setShowRegisterModal(false);
+                }}
+                style={{
+                  width: "100%", marginBottom: 12, padding: "9px 12px", borderRadius: 10,
+                  border: "1.5px solid #f59e0b", background: "rgba(245,158,11,0.14)", color: "#fbbf24",
+                  fontSize: 12.5, fontWeight: 800, cursor: "pointer", textAlign: "center"
+                }}
+              >
+                Resume Existing Guest: {serverGuest.name} ({serverGuest.mobile})
+              </button>
+            )}
 
             <form onSubmit={handleRegister} style={styles.modalForm}>
               <div style={styles.formGroup}>
