@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, Suspense } from "react";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 import { io } from "socket.io-client";
 
 const POS_SOCKET_URL = process.env.NEXT_PUBLIC_POS_SOCKET_URL || (typeof window !== "undefined" ? window.location.origin : "");
@@ -14,9 +14,11 @@ const formatPrice = (priceVal) => {
 };
 
 function MenuContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const tableParam = searchParams.get("table");
   const floorParam = searchParams.get("floor");
+  const freshParam = searchParams.get("fresh");
   const floor = ["maaistaa", "club", "rooftop"].includes(floorParam?.toLowerCase())
     ? floorParam.toLowerCase()
     : "club";
@@ -26,6 +28,7 @@ function MenuContent() {
     name: `humtum_cust_name_${scope}`,
     mobile: `humtum_cust_mobile_${scope}`,
     time: `humtum_cust_registered_time_${scope}`,
+    waiter: `humtum_waiter_${scope}`,
     order: `humtum_active_order_${scope}`,
     cart: `humtum_cart_${scope}`
   });
@@ -34,6 +37,12 @@ function MenuContent() {
   const loadedScopeRef = useRef(null);
   const [recentTabletTables, setRecentTabletTables] = useState([]);
   const [serverGuest, setServerGuest] = useState(null);
+  const [waiters, setWaiters] = useState([]);
+  const [waiterName, setWaiterName] = useState("");
+  const [showAddTableModal, setShowAddTableModal] = useState(false);
+  const [newTableFloor, setNewTableFloor] = useState(floor);
+  const [newTableInput, setNewTableInput] = useState("");
+  const [addTableError, setAddTableError] = useState("");
 
   // Bottom Nav Tabs: "kitchen", "bar", "cart", "history"
   const [activeTab, setActiveTab] = useState("kitchen");
@@ -86,10 +95,33 @@ function MenuContent() {
       setActiveTab("bar");
     }
 
+    if (freshParam === "1") {
+      localStorage.removeItem(keys.name);
+      localStorage.removeItem(keys.mobile);
+      localStorage.removeItem(keys.time);
+      localStorage.removeItem(keys.order);
+      localStorage.removeItem(keys.cart);
+      localStorage.removeItem(keys.waiter);
+      setCustomerName("");
+      setCustomerMobile("");
+      setIsRegistered(false);
+      setActiveOrder(null);
+      setCart([]);
+      setShowRegisterModal(true);
+      if (activeTableNum) {
+        router.replace(`/menu?table=${activeTableNum}&floor=${encodeURIComponent(floor)}`);
+      }
+    }
+
+    // Load waiter preference (per table first, fallback to sticky waiter selected on this device)
+    const savedTableWaiter = freshParam === "1" ? "" : (localStorage.getItem(keys.waiter) || "");
+    const deviceWaiter = localStorage.getItem("humtum_device_waiter") || "";
+    setWaiterName(savedTableWaiter || deviceWaiter);
+
     // Load local customer profile for THIS specific floor + table only (expires after 24 hours)
-    const savedName = localStorage.getItem(keys.name);
-    const savedMobile = localStorage.getItem(keys.mobile);
-    const savedTime = localStorage.getItem(keys.time);
+    const savedName = freshParam === "1" ? null : localStorage.getItem(keys.name);
+    const savedMobile = freshParam === "1" ? null : localStorage.getItem(keys.mobile);
+    const savedTime = freshParam === "1" ? null : localStorage.getItem(keys.time);
 
     const oneDayMs = 24 * 60 * 60 * 1000;
     const isStillValid = savedTime && (Date.now() - parseInt(savedTime, 10) < oneDayMs);
@@ -110,7 +142,7 @@ function MenuContent() {
     }
 
     // Load persisted active order for THIS table only
-    const savedActiveOrder = localStorage.getItem(keys.order);
+    const savedActiveOrder = freshParam === "1" ? null : localStorage.getItem(keys.order);
     if (savedActiveOrder) {
       try {
         setActiveOrder(JSON.parse(savedActiveOrder));
@@ -124,7 +156,7 @@ function MenuContent() {
     }
 
     // Load persisted cart for THIS table only
-    const savedCart = localStorage.getItem(keys.cart);
+    const savedCart = freshParam === "1" ? null : localStorage.getItem(keys.cart);
     if (savedCart) {
       try {
         setCart(JSON.parse(savedCart));
@@ -188,6 +220,9 @@ function MenuContent() {
         setDrinkCategories(data.drinkCategories || data.inventoryCategories || []);
         setInventoryCategories(data.drinkCategories || data.inventoryCategories || []);
         setMenuCategories(data.foodCategories || data.menuCategories || []);
+        if (Array.isArray(data.waiters)) {
+          setWaiters(data.waiters);
+        }
 
         // Sanitize cart: remove out of stock items or adjust quantities dynamically
         setCart((prevCart) => {
@@ -228,7 +263,7 @@ function MenuContent() {
 
   useEffect(() => {
     fetchMenu();
-  }, []);
+  }, [floor]);
 
   // Fetch Table Status and Active Orders from Server
   const fetchTableAndOrderStatus = async () => {
@@ -251,6 +286,9 @@ function MenuContent() {
           } else {
             setServerGuest(null);
           }
+          if (data.table.waiterName && !waiterName) {
+            setWaiterName(data.table.waiterName);
+          }
           // If customer matches local session, keep them active
           if (customerMobile && data.table.customerMobile === customerMobile) {
             setIsRegistered(true);
@@ -258,22 +296,28 @@ function MenuContent() {
             // Table occupied by a different customer — prompt waiter/guest
             setIsRegistered(false);
           }
-        } else if (newStatus === "idle" && prevStatus === "busy") {
-          // This table just became idle — bill was printed. Clear THIS table's scoped data only.
-          const keys = scopeKeys(storageScope);
-          localStorage.removeItem(keys.order);
-          localStorage.removeItem(keys.cart);
-          localStorage.removeItem(keys.name);
-          localStorage.removeItem(keys.mobile);
-          localStorage.removeItem(keys.time);
-          setActiveOrder(null);
-          setCart([]);
-          setCustomerName("");
-          setCustomerMobile("");
-          setServerGuest(null);
-          setIsRegistered(false);
         } else {
-          setServerGuest(null);
+          const keys = scopeKeys(storageScope);
+          const regTime = parseInt(localStorage.getItem(keys.time) || "0", 10);
+          const hasStaleGuest = !!(regTime && Date.now() - regTime > 30000);
+          if (prevStatus === "busy" || hasStaleGuest || localStorage.getItem(keys.order)) {
+            // Table is idle on POS — previous bill was printed/cleared; prompt Name & Mobile for new table session
+            localStorage.removeItem(keys.order);
+            localStorage.removeItem(keys.cart);
+            localStorage.removeItem(keys.name);
+            localStorage.removeItem(keys.mobile);
+            localStorage.removeItem(keys.time);
+            localStorage.removeItem(keys.waiter);
+            setActiveOrder(null);
+            setCart([]);
+            setCustomerName("");
+            setCustomerMobile("");
+            setServerGuest(null);
+            setIsRegistered(false);
+            setShowRegisterModal(true);
+          } else {
+            setServerGuest(null);
+          }
         }
         // If newStatus === "idle" and prevStatus was already "idle", do NOT touch the cart.
         // Customer may be browsing/adding items before placing first order.
@@ -383,6 +427,7 @@ function MenuContent() {
             floor: floor || "club",
             customerName: customerName || undefined,
             customerMobile: customerMobile || undefined,
+            waiterName: waiterName || undefined,
             activeCart: updatedCart
           })
         });
@@ -483,10 +528,14 @@ function MenuContent() {
     localStorage.setItem(keys.name, trimmedName);
     localStorage.setItem(keys.mobile, trimmedMobile);
     localStorage.setItem(keys.time, Date.now().toString());
+    if (waiterName) {
+      localStorage.setItem(keys.waiter, waiterName);
+      localStorage.setItem("humtum_device_waiter", waiterName);
+    }
     if (tableNumber) {
       try {
         const prevList = JSON.parse(localStorage.getItem("humtum_tablet_tables") || "[]");
-        const nextEntry = { tableNumber, floor, customerName: trimmedName };
+        const nextEntry = { tableNumber, floor, customerName: trimmedName, waiterName };
         const filtered = (Array.isArray(prevList) ? prevList : []).filter(
           t => !(Number(t.tableNumber) === Number(tableNumber) && (t.floor || "club") === floor)
         );
@@ -507,7 +556,8 @@ function MenuContent() {
         tableNumber,
         floor: floor || "club",
         customerName: trimmedName,
-        customerMobile: trimmedMobile
+        customerMobile: trimmedMobile,
+        waiterName: waiterName || ""
       })
     })
       .then(res => res.json())
@@ -588,6 +638,7 @@ function MenuContent() {
           tableNumber,
           customerName,
           customerMobile,
+          waiterName: waiterName || "",
           floor,
           items: cart
         })
@@ -853,6 +904,49 @@ function MenuContent() {
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <select
+              value={waiterName}
+              onChange={(e) => {
+                const nextW = e.target.value;
+                setWaiterName(nextW);
+                try {
+                  localStorage.setItem("humtum_device_waiter", nextW);
+                  localStorage.setItem(scopeKeys(storageScope).waiter, nextW);
+                } catch {}
+                if (isRegistered && tableNumber && customerName && customerMobile) {
+                  fetch("/api/pos/register-customer", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      tableNumber,
+                      floor: floor || "club",
+                      customerName,
+                      customerMobile,
+                      waiterName: nextW
+                    })
+                  }).catch(() => {});
+                }
+              }}
+              title="Select Waiter / Server Name"
+              style={{
+                background: "rgba(245,158,11,0.12)",
+                border: "1px solid rgba(245,158,11,0.45)",
+                color: "#fbbf24",
+                borderRadius: 8,
+                padding: "5px 6px",
+                fontSize: 11,
+                fontWeight: 800,
+                maxWidth: 110,
+                cursor: "pointer"
+              }}
+            >
+              <option value="" style={{ background: "#111827", color: "#fff" }}>Waiter: Self</option>
+              {waiters.map(w => (
+                <option key={w._id || w.name} value={w.name} style={{ background: "#111827", color: "#fff" }}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={() => setShowRegisterModal(true)}
@@ -877,33 +971,94 @@ function MenuContent() {
           </div>
         </div>
 
-        {/* Multi-Table Switcher for Waiter Tablets */}
-        {recentTabletTables.length > 1 && (
-          <div style={{ display: "flex", gap: 6, overflowX: "auto", padding: "6px 0 2px", scrollbarWidth: "none" }}>
-            {recentTabletTables.map(rt => {
-              const isCur = Number(rt.tableNumber) === Number(tableNumber) && (rt.floor || "club") === floor;
-              return (
-                <a
-                  key={`${rt.floor}_${rt.tableNumber}`}
-                  href={`/menu?table=${rt.tableNumber}&floor=${encodeURIComponent(rt.floor || "club")}`}
+        {/* Multi-Table Switcher & Add Table Bar for Waiter Tablets */}
+        <div style={{ display: "flex", gap: 6, overflowX: "auto", padding: "6px 0 2px", scrollbarWidth: "none", alignItems: "center" }}>
+          <button
+            type="button"
+            onClick={() => {
+              setNewTableFloor(floor);
+              setNewTableInput("");
+              setAddTableError("");
+              setShowAddTableModal(true);
+            }}
+            style={{
+              flexShrink: 0,
+              padding: "4px 10px",
+              borderRadius: 16,
+              fontSize: 11,
+              fontWeight: 900,
+              border: "1.5px solid #f59e0b",
+              background: "#f59e0b",
+              color: "#000",
+              cursor: "pointer"
+            }}
+          >
+            + Add Table
+          </button>
+          {recentTabletTables.map(rt => {
+            const rtFloor = rt.floor || "club";
+            const isCur = Number(rt.tableNumber) === Number(tableNumber) && rtFloor === floor;
+            return (
+              <div
+                key={`${rtFloor}_${rt.tableNumber}`}
+                style={{
+                  flexShrink: 0,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "3px 8px 3px 10px",
+                  borderRadius: 16,
+                  fontSize: 11,
+                  fontWeight: 800,
+                  border: isCur ? "1.5px solid #f59e0b" : "1px solid rgba(255,255,255,0.18)",
+                  background: isCur ? "rgba(245,158,11,0.18)" : "rgba(255,255,255,0.05)",
+                  color: isCur ? "#fbbf24" : "#cbd5e1"
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => router.push(`/menu?table=${rt.tableNumber}&floor=${encodeURIComponent(rtFloor)}`)}
                   style={{
-                    flexShrink: 0,
-                    padding: "4px 10px",
-                    borderRadius: 16,
-                    fontSize: 11,
-                    fontWeight: 800,
-                    textDecoration: "none",
-                    border: isCur ? "1.5px solid #f59e0b" : "1px solid rgba(255,255,255,0.18)",
-                    background: isCur ? "rgba(245,158,11,0.18)" : "rgba(255,255,255,0.05)",
-                    color: isCur ? "#fbbf24" : "#cbd5e1"
+                    background: "none",
+                    border: "none",
+                    color: "inherit",
+                    fontSize: "inherit",
+                    fontWeight: "inherit",
+                    padding: 0,
+                    cursor: "pointer"
                   }}
                 >
-                  {(rt.floor || "club").toUpperCase()} T{rt.tableNumber} · {rt.customerName?.split(" ")[0] || "Guest"}
-                </a>
-              );
-            })}
-          </div>
-        )}
+                  {rtFloor.toUpperCase()} T{rt.tableNumber} · {rt.customerName?.split(" ")[0] || "Guest"}
+                </button>
+                {recentTabletTables.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const filtered = recentTabletTables.filter(
+                        x => !(Number(x.tableNumber) === Number(rt.tableNumber) && (x.floor || "club") === rtFloor)
+                      );
+                      setRecentTabletTables(filtered);
+                      try { localStorage.setItem("humtum_tablet_tables", JSON.stringify(filtered)); } catch {}
+                    }}
+                    title="Remove table from quick bar"
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: "#94a3b8",
+                      fontSize: 13,
+                      lineHeight: 1,
+                      padding: "0 2px",
+                      cursor: "pointer"
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
         
         {/* Real-time occupied table check banner */}
         {tableNumber && tableStatus === "busy" && !isRegistered && (
@@ -1175,6 +1330,41 @@ function MenuContent() {
                       <div style={styles.customerDetailPill}>
                         <p>👤 <strong>{customerName}</strong></p>
                         <p>📞 <strong>+91 {customerMobile}</strong></p>
+                        <div style={{ marginTop: 8 }}>
+                          <label style={{ ...styles.formLabelText, fontSize: 11, display: "block", marginBottom: 4 }}>Waiter / Server Name</label>
+                          <select
+                            value={waiterName}
+                            onChange={(e) => {
+                              const nextW = e.target.value;
+                              setWaiterName(nextW);
+                              try {
+                                localStorage.setItem("humtum_device_waiter", nextW);
+                                localStorage.setItem(scopeKeys(storageScope).waiter, nextW);
+                              } catch {}
+                              if (tableNumber && customerName && customerMobile) {
+                                fetch("/api/pos/register-customer", {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({
+                                    tableNumber,
+                                    floor: floor || "club",
+                                    customerName,
+                                    customerMobile,
+                                    waiterName: nextW
+                                  })
+                                }).catch(() => {});
+                              }
+                            }}
+                            style={styles.formTextInput}
+                          >
+                            <option value="">Customer Self-Order (QR)</option>
+                            {waiters.map(w => (
+                              <option key={w._id || w.name} value={w.name}>
+                                {w.name} ({w.role || "Waiter"})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
                     ) : (
                       <form onSubmit={handleRegister} style={styles.registerInlineForm}>
@@ -1200,6 +1390,28 @@ function MenuContent() {
                             style={styles.formTextInput}
                           />
                           {errors.mobile && <p style={styles.errorLabel}>{errors.mobile}</p>}
+                        </div>
+                        <div style={styles.formGroup}>
+                          <label style={styles.formLabelText}>Waiter Name (If Staff Taking Order)</label>
+                          <select
+                            value={waiterName}
+                            onChange={(e) => {
+                              const nextW = e.target.value;
+                              setWaiterName(nextW);
+                              try {
+                                localStorage.setItem("humtum_device_waiter", nextW);
+                                localStorage.setItem(scopeKeys(storageScope).waiter, nextW);
+                              } catch {}
+                            }}
+                            style={styles.formTextInput}
+                          >
+                            <option value="">Customer Self-Order (QR)</option>
+                            {waiters.map(w => (
+                              <option key={w._id || w.name} value={w.name}>
+                                {w.name} ({w.role || "Waiter"})
+                              </option>
+                            ))}
+                          </select>
                         </div>
                         <button type="submit" style={styles.saveInfoBtn}>
                           Save Details to Order
@@ -1390,8 +1602,105 @@ function MenuContent() {
                 {errors.mobile && <p style={styles.errorLabel}>{errors.mobile}</p>}
               </div>
 
+              <div style={styles.formGroup}>
+                <label style={styles.formLabelText}>Waiter Name (For Staff / Tablet)</label>
+                <select
+                  value={waiterName}
+                  onChange={(e) => {
+                    const nextW = e.target.value;
+                    setWaiterName(nextW);
+                    try {
+                      localStorage.setItem("humtum_device_waiter", nextW);
+                      localStorage.setItem(scopeKeys(storageScope).waiter, nextW);
+                    } catch {}
+                  }}
+                  style={styles.formTextInput}
+                >
+                  <option value="">Customer Self-Order (QR)</option>
+                  {waiters.map(w => (
+                    <option key={w._id || w.name} value={w.name}>
+                      {w.name} ({w.role || "Waiter"})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <button type="submit" style={styles.modalSubmitBtn}>
                 Save & Proceed to Order
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ADD NEW TABLE MODAL (Waiter Tablet Quick Open) */}
+      {showAddTableModal && (
+        <div style={styles.modalBackdrop} className="menu-modal-backdrop" onClick={() => setShowAddTableModal(false)}>
+          <div style={styles.modalContent} className="menu-modal-content" onClick={(e) => e.stopPropagation()}>
+            <div style={styles.modalHeader}>
+              <h3 style={styles.modalTitle}>Open / Add Table</h3>
+              <button type="button" onClick={() => setShowAddTableModal(false)} style={styles.closeModalBtn}>×</button>
+            </div>
+            <p style={styles.modalDesc}>
+              Select floor and enter Table Number. Customer Name &amp; Mobile will be asked for the new table.
+            </p>
+            <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+              {[
+                { id: "maaistaa", label: "Maaistaa" },
+                { id: "club", label: "Club" },
+                { id: "rooftop", label: "Rooftop" }
+              ].map(fl => (
+                <button
+                  key={fl.id}
+                  type="button"
+                  onClick={() => setNewTableFloor(fl.id)}
+                  style={{
+                    flex: 1,
+                    padding: "8px 6px",
+                    borderRadius: 8,
+                    fontSize: 12,
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    border: newTableFloor === fl.id ? "1.5px solid #f59e0b" : "1px solid #d1d5db",
+                    background: newTableFloor === fl.id ? "#f59e0b" : "#f9fafb",
+                    color: newTableFloor === fl.id ? "#000" : "#374151"
+                  }}
+                >
+                  {fl.label}
+                </button>
+              ))}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const num = parseInt(newTableInput, 10);
+                if (!num || num < 1 || num > 200) {
+                  setAddTableError("Enter a valid table number (1 - 200)");
+                  return;
+                }
+                setShowAddTableModal(false);
+                setAddTableError("");
+                router.push(`/menu?table=${num}&floor=${encodeURIComponent(newTableFloor)}&fresh=1`);
+              }}
+              style={styles.modalForm}
+            >
+              <div style={styles.formGroup}>
+                <label style={styles.formLabelText}>Table Number *</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  autoFocus
+                  placeholder="Enter table number (e.g. 5)"
+                  value={newTableInput}
+                  onChange={(e) => { setNewTableInput(e.target.value); setAddTableError(""); }}
+                  style={styles.formTextInput}
+                  required
+                />
+                {addTableError && <p style={styles.errorLabel}>{addTableError}</p>}
+              </div>
+              <button type="submit" style={styles.modalSubmitBtn}>
+                Open Table &amp; Enter Customer Details
               </button>
             </form>
           </div>

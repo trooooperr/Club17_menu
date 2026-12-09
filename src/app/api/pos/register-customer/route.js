@@ -100,7 +100,8 @@ async function broadcastTableSessionUpdate(tableNum, floor = "club") {
 export async function POST(req) {
   try {
     const body = await req.json();
-    const { tableNumber, customerName, customerMobile } = body;
+    const { tableNumber, customerName, customerMobile, waiterName } = body;
+    const cleanWaiterName = String(waiterName || "").trim();
     const rawFloor = (body.floor || "club").toLowerCase();
     const orderFloor = ["maaistaa", "club", "rooftop"].includes(rawFloor) ? rawFloor : "club";
 
@@ -163,7 +164,7 @@ export async function POST(req) {
         orderStatus: "OPEN",
         isActive: true,
         date: new Date(),
-        waiterName: "",
+        waiterName: cleanWaiterName,
         orderType: "dine-in",
         customerName: customerName.trim(),
         customerPhone: customerMobile.trim(),
@@ -182,7 +183,7 @@ export async function POST(req) {
         lastActivityAt: new Date(),
         paymentReceived: false,
         totalAmount: 0,
-        waiterName: "",
+        waiterName: cleanWaiterName,
         orderType: "dine-in",
         pendingItems: [],
         customerMobile: customerMobile.trim(),
@@ -202,6 +203,7 @@ export async function POST(req) {
       const updateFields = {
         customerName: customerName.trim(),
         customerMobile: customerMobile.trim(),
+        ...(cleanWaiterName ? { waiterName: cleanWaiterName } : {}),
         lastActivityAt: new Date()
       };
       await conn.db.collection("tablesessions").updateOne(
@@ -216,6 +218,7 @@ export async function POST(req) {
             $set: {
               customerName: customerName.trim(),
               customerPhone: customerMobile.trim(),
+              ...(cleanWaiterName ? { waiterName: cleanWaiterName } : {}),
               updatedAt: new Date()
             }
           }

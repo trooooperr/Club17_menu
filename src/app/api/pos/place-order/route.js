@@ -73,7 +73,8 @@ function getTableLock(tableNo) {
 export async function POST(req) {
   try {
     const body = await req.json();
-    const { tableNumber, customerName, customerMobile, items } = body;
+    const { tableNumber, customerName, customerMobile, items, waiterName } = body;
+    const cleanWaiterName = String(waiterName || "").trim();
     const orderFloor = ["maaistaa", "club", "rooftop"].includes(body.floor?.toLowerCase()) ? body.floor.toLowerCase() : "club";
 
     const hasClearItem = (items || []).some(
@@ -187,7 +188,7 @@ export async function POST(req) {
         orderStatus: "OPEN",
         isActive: true,
         date: new Date(),
-        waiterName: "",
+        waiterName: cleanWaiterName,
         orderType: "dine-in",
         customerName: cleanCustomerName,
         customerPhone: cleanCustomerMobile,
@@ -209,7 +210,7 @@ export async function POST(req) {
         lastActivityAt: new Date(),
         paymentReceived: false,
         totalAmount: 0,
-        waiterName: "",
+        waiterName: cleanWaiterName,
         orderType: "dine-in",
         pendingItems: [],
         customerMobile: cleanCustomerMobile,
@@ -221,7 +222,7 @@ export async function POST(req) {
         tableNo: tableNum,
         activeOrderId: activeOrderId,
         kotIds: [],
-        waiterName: "",
+        waiterName: cleanWaiterName,
         orderType: "dine-in"
       };
     } else {
@@ -250,7 +251,7 @@ export async function POST(req) {
           orderStatus: "OPEN",
           isActive: true,
           date: new Date(),
-          waiterName: session.waiterName || "",
+          waiterName: cleanWaiterName || session.waiterName || "",
           orderType: session.orderType || "dine-in",
           customerName: cleanCustomerName,
           customerPhone: cleanCustomerMobile,
@@ -273,6 +274,9 @@ export async function POST(req) {
         }
         if (!order.customerName && cleanCustomerName) {
           updateFields.customerName = cleanCustomerName;
+        }
+        if (cleanWaiterName && cleanWaiterName !== order.waiterName) {
+          updateFields.waiterName = cleanWaiterName;
         }
         if (Object.keys(updateFields).length > 0) {
           await conn.db.collection("orders").updateOne(
@@ -368,7 +372,7 @@ export async function POST(req) {
       items: kotItems,
       status: 'PENDING',
       notes: '',
-      waiterName: session.waiterName || '',
+      waiterName: cleanWaiterName || session.waiterName || order.waiterName || 'Customer Self-Order (QR)',
       orderType: session.orderType || 'dine-in',
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -418,6 +422,7 @@ export async function POST(req) {
           roundOff,
           grandTotal,
           orderStatus: 'KOT_SENT',
+          ...(cleanWaiterName ? { waiterName: cleanWaiterName } : {}),
           updatedAt: new Date()
         },
         $push: { kotIds: kotId }
@@ -432,6 +437,7 @@ export async function POST(req) {
           status: 'KOT_SENT',
           pendingItems: [],
           totalAmount: grandTotal,
+          ...(cleanWaiterName ? { waiterName: cleanWaiterName } : {}),
           lastActivityAt: new Date()
         },
         $push: { kotIds: kotId }

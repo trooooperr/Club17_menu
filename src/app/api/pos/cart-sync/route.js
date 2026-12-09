@@ -57,7 +57,8 @@ function getISTBusinessDateString(date = new Date()) {
 export async function POST(req) {
   try {
     const body = await req.json();
-    const { tableNumber, customerName, customerMobile, activeCart } = body;
+    const { tableNumber, customerName, customerMobile, activeCart, waiterName } = body;
+    const cleanWaiterName = String(waiterName || "").trim();
     const rawFloor = (body.floor || "club").toLowerCase();
     const orderFloor = ["maaistaa", "club", "rooftop"].includes(rawFloor) ? rawFloor : "club";
 
@@ -100,7 +101,7 @@ export async function POST(req) {
           orderStatus: "OPEN",
           isActive: true,
           date: new Date(),
-          waiterName: "",
+          waiterName: cleanWaiterName,
           orderType: "dine-in",
           customerName: customerName || "",
           customerPhone: customerMobile || "",
@@ -119,7 +120,7 @@ export async function POST(req) {
           lastActivityAt: new Date(),
           paymentReceived: false,
           totalAmount: 0,
-          waiterName: "",
+          waiterName: cleanWaiterName,
           orderType: "dine-in",
           pendingItems: [],
           customerMobile: customerMobile ? customerMobile.trim() : "",
@@ -142,6 +143,7 @@ export async function POST(req) {
             $set: {
               customerName: customerName || "",
               customerPhone: customerMobile || "",
+              ...(cleanWaiterName ? { waiterName: cleanWaiterName } : {}),
               updatedAt: new Date()
             }
           }
@@ -163,6 +165,7 @@ export async function POST(req) {
         {
           $set: {
             pendingItems,
+            ...(cleanWaiterName ? { waiterName: cleanWaiterName } : {}),
             lastActivityAt: new Date()
           }
         }

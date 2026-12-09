@@ -13,20 +13,29 @@ export async function GET(req) {
     let inventoryCategories = [];
     let menuCategories = [];
     let floorConfig = {};
+    let waitersList = [];
     let isPOS = false;
 
     try {
       const conn = await posDbConnect();
-      const [menuRes, invRes, settingsRes] = await Promise.all([
+      const [menuRes, invRes, settingsRes, workersRes] = await Promise.all([
         conn.db.collection("menuitems").find({}).toArray(),
         conn.db.collection("inventories").find({}).toArray(),
-        conn.db.collection("settings").findOne({})
+        conn.db.collection("settings").findOne({}),
+        conn.db.collection("workers").find({ ffSettled: { $ne: true } }).sort({ name: 1 }).toArray()
       ]);
       rawMenuItems = menuRes || [];
       rawInventories = invRes || [];
       floorConfig = settingsRes?.floorConfig || {};
       inventoryCategories = settingsRes?.inventoryCategories || [];
       menuCategories = floorConfig?.[floor]?.menuCategories || settingsRes?.menuCategories || [];
+      const activeWorkers = (workersRes || []).map(w => ({
+        _id: w._id ? w._id.toString() : w.name,
+        name: (w.name || "").trim(),
+        role: w.role || "Waiter"
+      })).filter(w => w.name);
+      const roleFiltered = activeWorkers.filter(w => /waiter|staff|server|captain|steward/i.test(String(w.role || "")));
+      waitersList = roleFiltered.length > 0 ? roleFiltered : activeWorkers;
       if (rawMenuItems.length > 0 || rawInventories.length > 0) {
         isPOS = true;
       }
@@ -49,6 +58,9 @@ export async function GET(req) {
             rawInventories = posData.inventories || [];
             inventoryCategories = posData.inventoryCategories || [];
             menuCategories = posData.floorConfig?.[floor]?.menuCategories || posData.menuCategories || [];
+            if (Array.isArray(posData.waiters) && posData.waiters.length > 0) {
+              waitersList = posData.waiters;
+            }
             isPOS = true;
           }
         }
@@ -315,6 +327,7 @@ export async function GET(req) {
         drinkCategories,
         menuCategories: foodCategories,
         inventoryCategories: drinkCategories,
+        waiters: waitersList,
         source: "pos"
       },
       {
