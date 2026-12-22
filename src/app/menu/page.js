@@ -39,6 +39,68 @@ function MenuContent() {
   const [serverGuest, setServerGuest] = useState(null);
   const [waiters, setWaiters] = useState([]);
   const [waiterName, setWaiterName] = useState("");
+  const [waiterAuth, setWaiterAuth] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [loginUsername, setLoginUsername] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+
+  useEffect(() => {
+    try {
+      const savedAuth = localStorage.getItem("club17_waiter_auth");
+      if (savedAuth) {
+        const parsed = JSON.parse(savedAuth);
+        if (parsed?.name) {
+          setWaiterAuth(parsed);
+          setWaiterName(parsed.name);
+        }
+      }
+    } catch {}
+    setAuthChecked(true);
+  }, []);
+
+  const handleWaiterLogin = async (e) => {
+    e.preventDefault();
+    if (!loginUsername.trim() || !loginPassword) {
+      setLoginError("Enter username and password");
+      return;
+    }
+    setLoginBusy(true);
+    setLoginError("");
+    try {
+      const res = await fetch("/api/pos/waiter-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: loginUsername.trim(), password: loginPassword })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success || !data?.waiter) {
+        throw new Error(data?.error || "Invalid credentials");
+      }
+      setWaiterAuth(data.waiter);
+      setWaiterName(data.waiter.name);
+      try {
+        localStorage.setItem("club17_waiter_auth", JSON.stringify(data.waiter));
+        localStorage.setItem("humtum_device_waiter", data.waiter.name);
+      } catch {}
+      setLoginUsername("");
+      setLoginPassword("");
+    } catch (err) {
+      setLoginError(err.message || "Login failed");
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleWaiterLogout = () => {
+    setWaiterAuth(null);
+    setWaiterName("");
+    try {
+      localStorage.removeItem("club17_waiter_auth");
+      localStorage.removeItem("humtum_device_waiter");
+    } catch {}
+  };
   const [showAddTableModal, setShowAddTableModal] = useState(false);
   const [newTableFloor, setNewTableFloor] = useState(floor);
   const [newTableInput, setNewTableInput] = useState("");
@@ -113,10 +175,20 @@ function MenuContent() {
       }
     }
 
-    // Load waiter preference (per table first, fallback to sticky waiter selected on this device)
-    const savedTableWaiter = freshParam === "1" ? "" : (localStorage.getItem(keys.waiter) || "");
-    const deviceWaiter = localStorage.getItem("humtum_device_waiter") || "";
-    setWaiterName(savedTableWaiter || deviceWaiter);
+    // Load waiter name from authenticated waiter login
+    const savedAuthName = (() => {
+      try {
+        const raw = localStorage.getItem("club17_waiter_auth");
+        return raw ? (JSON.parse(raw)?.name || "") : "";
+      } catch { return ""; }
+    })();
+    if (savedAuthName) {
+      setWaiterName(savedAuthName);
+    } else {
+      const savedTableWaiter = freshParam === "1" ? "" : (localStorage.getItem(keys.waiter) || "");
+      const deviceWaiter = localStorage.getItem("humtum_device_waiter") || "";
+      setWaiterName(savedTableWaiter || deviceWaiter);
+    }
 
     // Load local customer profile for THIS specific floor + table only (expires after 24 hours)
     const savedName = freshParam === "1" ? null : localStorage.getItem(keys.name);
@@ -758,6 +830,67 @@ function MenuContent() {
     return item.badge === "Veg" || (item.tag && item.tag.toLowerCase().includes("veg") && !item.tag.toLowerCase().includes("non"));
   };
 
+  // Waiter Login Gate — require waiter credentials before accessing the menu
+  if (!authChecked) {
+    return (
+      <div style={{ minHeight: "100vh", background: "#0b0f19", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontFamily: "system-ui, sans-serif" }}>
+        Loading...
+      </div>
+    );
+  }
+
+  if (!waiterAuth) {
+    return (
+      <div style={{ minHeight: "100vh", background: "linear-gradient(135deg, #0b0f19 0%, #111827 100%)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, fontFamily: "system-ui, sans-serif" }}>
+        <div style={{ width: "100%", maxWidth: 380, background: "rgba(17, 24, 39, 0.95)", border: "1px solid rgba(245, 158, 11, 0.35)", borderRadius: 16, padding: 28, boxShadow: "0 20px 50px rgba(0,0,0,0.5)", color: "#fff" }}>
+          <div style={{ textAlign: "center", marginBottom: 22 }}>
+            <img src="/logo.png" alt="CLUB 17" style={{ width: 64, height: 64, objectFit: "contain", margin: "0 auto 10px", display: "block" }} />
+            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 900, letterSpacing: 1, color: "#F59E0B" }}>CLUB 17</h1>
+            <p style={{ margin: "4px 0 0", fontSize: 12, color: "#94A3B8" }}>Waiter Login — Sign in to take orders</p>
+          </div>
+          <form onSubmit={handleWaiterLogin} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#cbd5e1", marginBottom: 6 }}>Username *</label>
+              <input
+                type="text"
+                value={loginUsername}
+                onChange={e => setLoginUsername(e.target.value)}
+                placeholder="Enter waiter username"
+                autoComplete="username"
+                required
+                style={{ width: "100%", padding: "11px 12px", borderRadius: 10, border: "1px solid rgba(255,255,255,0.16)", background: "#0f172a", color: "#fff", fontSize: 14, boxSizing: "border-box" }}
+              />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#cbd5e1", marginBottom: 6 }}>Password *</label>
+              <input
+                type="password"
+                value={loginPassword}
+                onChange={e => setLoginPassword(e.target.value)}
+                placeholder="Enter password"
+                autoComplete="current-password"
+                required
+                style={{ width: "100%", padding: "11px 12px", borderRadius: 10, border: "1px solid rgba(255,255,255,0.16)", background: "#0f172a", color: "#fff", fontSize: 14, boxSizing: "border-box" }}
+              />
+            </div>
+            {loginError && (
+              <div style={{ background: "rgba(239,68,68,0.15)", border: "1px solid rgba(239,68,68,0.4)", color: "#fca5a5", padding: "8px 10px", borderRadius: 8, fontSize: 12.5, fontWeight: 600 }}>
+                {loginError}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={loginBusy}
+              style={{ marginTop: 4, width: "100%", padding: "12px", borderRadius: 10, border: "none", background: "linear-gradient(135deg, #f59e0b, #d97706)", color: "#111827", fontSize: 14, fontWeight: 800, cursor: "pointer" }}
+            >
+              {loginBusy ? "Signing in..." : "Sign In"}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={styles.root} className="menu-root">
       {/* Dynamic Styling Overrides for Mobile Simulator layout */}
@@ -904,49 +1037,41 @@ function MenuContent() {
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <select
-              value={waiterName}
-              onChange={(e) => {
-                const nextW = e.target.value;
-                setWaiterName(nextW);
-                try {
-                  localStorage.setItem("humtum_device_waiter", nextW);
-                  localStorage.setItem(scopeKeys(storageScope).waiter, nextW);
-                } catch {}
-                if (isRegistered && tableNumber && customerName && customerMobile) {
-                  fetch("/api/pos/register-customer", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      tableNumber,
-                      floor: floor || "club",
-                      customerName,
-                      customerMobile,
-                      waiterName: nextW
-                    })
-                  }).catch(() => {});
-                }
-              }}
-              title="Select Waiter / Server Name"
+            <span
               style={{
                 background: "rgba(245,158,11,0.12)",
                 border: "1px solid rgba(245,158,11,0.45)",
                 color: "#fbbf24",
                 borderRadius: 8,
-                padding: "5px 6px",
+                padding: "5px 8px",
                 fontSize: 11,
                 fontWeight: 800,
-                maxWidth: 110,
+                maxWidth: 120,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap"
+              }}
+              title={`Logged in waiter: ${waiterAuth.name}`}
+            >
+              👤 {waiterAuth.name}
+            </span>
+            <button
+              type="button"
+              onClick={handleWaiterLogout}
+              title="Logout waiter"
+              style={{
+                background: "rgba(239,68,68,0.14)",
+                border: "1px solid rgba(239,68,68,0.4)",
+                color: "#fca5a5",
+                borderRadius: 8,
+                padding: "5px 8px",
+                fontSize: 11,
+                fontWeight: 700,
                 cursor: "pointer"
               }}
             >
-              <option value="" style={{ background: "#111827", color: "#fff" }}>Waiter: Self</option>
-              {waiters.map(w => (
-                <option key={w._id || w.name} value={w.name} style={{ background: "#111827", color: "#fff" }}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
+              Logout
+            </button>
             <button
               type="button"
               onClick={() => setShowRegisterModal(true)}
@@ -1330,41 +1455,7 @@ function MenuContent() {
                       <div style={styles.customerDetailPill}>
                         <p>👤 <strong>{customerName}</strong></p>
                         <p>📞 <strong>+91 {customerMobile}</strong></p>
-                        <div style={{ marginTop: 8 }}>
-                          <label style={{ ...styles.formLabelText, fontSize: 11, display: "block", marginBottom: 4 }}>Waiter / Server Name</label>
-                          <select
-                            value={waiterName}
-                            onChange={(e) => {
-                              const nextW = e.target.value;
-                              setWaiterName(nextW);
-                              try {
-                                localStorage.setItem("humtum_device_waiter", nextW);
-                                localStorage.setItem(scopeKeys(storageScope).waiter, nextW);
-                              } catch {}
-                              if (tableNumber && customerName && customerMobile) {
-                                fetch("/api/pos/register-customer", {
-                                  method: "POST",
-                                  headers: { "Content-Type": "application/json" },
-                                  body: JSON.stringify({
-                                    tableNumber,
-                                    floor: floor || "club",
-                                    customerName,
-                                    customerMobile,
-                                    waiterName: nextW
-                                  })
-                                }).catch(() => {});
-                              }
-                            }}
-                            style={styles.formTextInput}
-                          >
-                            <option value="">Customer Self-Order (QR)</option>
-                            {waiters.map(w => (
-                              <option key={w._id || w.name} value={w.name}>
-                                {w.name} ({w.role || "Waiter"})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        <p style={{ marginTop: 4, fontSize: 11.5, color: "#fbbf24" }}>🍽️ Server: <strong>{waiterAuth.name}</strong></p>
                       </div>
                     ) : (
                       <form onSubmit={handleRegister} style={styles.registerInlineForm}>
@@ -1390,28 +1481,6 @@ function MenuContent() {
                             style={styles.formTextInput}
                           />
                           {errors.mobile && <p style={styles.errorLabel}>{errors.mobile}</p>}
-                        </div>
-                        <div style={styles.formGroup}>
-                          <label style={styles.formLabelText}>Waiter Name (If Staff Taking Order)</label>
-                          <select
-                            value={waiterName}
-                            onChange={(e) => {
-                              const nextW = e.target.value;
-                              setWaiterName(nextW);
-                              try {
-                                localStorage.setItem("humtum_device_waiter", nextW);
-                                localStorage.setItem(scopeKeys(storageScope).waiter, nextW);
-                              } catch {}
-                            }}
-                            style={styles.formTextInput}
-                          >
-                            <option value="">Customer Self-Order (QR)</option>
-                            {waiters.map(w => (
-                              <option key={w._id || w.name} value={w.name}>
-                                {w.name} ({w.role || "Waiter"})
-                              </option>
-                            ))}
-                          </select>
                         </div>
                         <button type="submit" style={styles.saveInfoBtn}>
                           Save Details to Order
@@ -1600,29 +1669,6 @@ function MenuContent() {
                   required
                 />
                 {errors.mobile && <p style={styles.errorLabel}>{errors.mobile}</p>}
-              </div>
-
-              <div style={styles.formGroup}>
-                <label style={styles.formLabelText}>Waiter Name (For Staff / Tablet)</label>
-                <select
-                  value={waiterName}
-                  onChange={(e) => {
-                    const nextW = e.target.value;
-                    setWaiterName(nextW);
-                    try {
-                      localStorage.setItem("humtum_device_waiter", nextW);
-                      localStorage.setItem(scopeKeys(storageScope).waiter, nextW);
-                    } catch {}
-                  }}
-                  style={styles.formTextInput}
-                >
-                  <option value="">Customer Self-Order (QR)</option>
-                  {waiters.map(w => (
-                    <option key={w._id || w.name} value={w.name}>
-                      {w.name} ({w.role || "Waiter"})
-                    </option>
-                  ))}
-                </select>
               </div>
 
               <button type="submit" style={styles.modalSubmitBtn}>
