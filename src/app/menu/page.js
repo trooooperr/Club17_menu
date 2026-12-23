@@ -148,6 +148,8 @@ function MenuContent() {
   const [showWaiterKotsModal, setShowWaiterKotsModal] = useState(false);
   const [waiterKotFilter, setWaiterKotFilter] = useState("all"); // all | active | prepared
   const [preparedPopup, setPreparedPopup] = useState(null);
+  const [showStaffMenu, setShowStaffMenu] = useState(false);
+  const prevWaiterKotsRef = useRef(null);
 
   const playWaiterChime = () => {
     try {
@@ -165,28 +167,73 @@ function MenuContent() {
     } catch {}
   };
 
-  const fetchWaiterKots = async (wName = waiterAuth?.name || waiterName) => {
+  const fetchWaiterKots = async (wName = waiterAuth?.name || waiterName, silent = false) => {
     const targetName = String(wName || "").trim();
     if (!targetName) return;
     try {
-      setWaiterKotsLoading(true);
-      const res = await fetch(`/api/pos/waiter-kots?waiterName=${encodeURIComponent(targetName)}`);
+      if (!silent) setWaiterKotsLoading(true);
+      const res = await fetch(`/api/pos/waiter-kots?waiterName=${encodeURIComponent(targetName)}`, { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data?.kots)) {
+        const prevList = prevWaiterKotsRef.current;
+        if (Array.isArray(prevList)) {
+          const prevMap = new Map(prevList.map(k => [String(k._id), k]));
+          for (const nk of data.kots) {
+            const ok = prevMap.get(String(nk._id));
+            if (!ok) continue;
+            if (nk.status === "READY" && ok.status !== "READY") {
+              playWaiterChime();
+              setPreparedPopup({
+                _id: nk._id,
+                kotNo: nk.kotNo,
+                tableNo: nk.tableNo,
+                displayTableNo: nk.displayTableNo || String(nk.tableNo),
+                floor: nk.floor || "club",
+                waiterName: nk.waiterName,
+                items: nk.items || [],
+                itemOnly: false
+              });
+              break;
+            }
+            const newlyPreparedItems = (nk.items || []).filter((it, idx) => {
+              const prevIt = (ok.items || [])[idx];
+              return it.prepared && (!prevIt || !prevIt.prepared);
+            });
+            if (newlyPreparedItems.length > 0) {
+              playWaiterChime();
+              setPreparedPopup({
+                _id: nk._id,
+                kotNo: nk.kotNo,
+                tableNo: nk.tableNo,
+                displayTableNo: nk.displayTableNo || String(nk.tableNo),
+                floor: nk.floor || "club",
+                waiterName: nk.waiterName,
+                items: newlyPreparedItems,
+                itemOnly: true
+              });
+              break;
+            }
+          }
+        }
+        prevWaiterKotsRef.current = data.kots;
         setWaiterKots(data.kots);
       }
     } catch (err) {
       console.error("Failed to fetch waiter KOTs:", err);
     } finally {
-      setWaiterKotsLoading(false);
+      if (!silent) setWaiterKotsLoading(false);
     }
   };
 
   useEffect(() => {
-    if (waiterAuth?.name) {
-      fetchWaiterKots(waiterAuth.name);
-    }
+    if (!waiterAuth?.name) return;
+    prevWaiterKotsRef.current = null;
+    fetchWaiterKots(waiterAuth.name, false);
+    const interval = setInterval(() => {
+      fetchWaiterKots(waiterAuth.name, true);
+    }, 8000);
+    return () => clearInterval(interval);
   }, [waiterAuth?.name]);
 
   // Parse table parameter and load per-table customer details, cart & active order from localStorage
@@ -969,6 +1016,17 @@ function MenuContent() {
           background-color: #f7f6f2 !important;
           color: #333333 !important;
         }
+        .menu-root {
+          width: 100% !important;
+          max-width: 100vw !important;
+          overflow-x: hidden !important;
+          box-sizing: border-box !important;
+        }
+        .menu-main, .menu-header {
+          width: 100% !important;
+          max-width: 100% !important;
+          box-sizing: border-box !important;
+        }
         .menu-search-input::placeholder {
           color: #999999;
         }
@@ -1106,42 +1164,7 @@ function MenuContent() {
               </p>
             </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span
-              style={{
-                background: "rgba(245,158,11,0.12)",
-                border: "1px solid rgba(245,158,11,0.45)",
-                color: "#fbbf24",
-                borderRadius: 8,
-                padding: "5px 8px",
-                fontSize: 11,
-                fontWeight: 800,
-                maxWidth: 120,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap"
-              }}
-              title={`Logged in waiter: ${waiterAuth.name}`}
-            >
-              👤 {waiterAuth.name}
-            </span>
-            <button
-              type="button"
-              onClick={handleWaiterLogout}
-              title="Logout waiter"
-              style={{
-                background: "rgba(239,68,68,0.14)",
-                border: "1px solid rgba(239,68,68,0.4)",
-                color: "#fca5a5",
-                borderRadius: 8,
-                padding: "5px 8px",
-                fontSize: 11,
-                fontWeight: 700,
-                cursor: "pointer"
-              }}
-            >
-              Logout
-            </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
             <button
               type="button"
               onClick={() => setShowRegisterModal(true)}
@@ -1153,7 +1176,11 @@ function MenuContent() {
                 padding: "5px 9px",
                 fontSize: 11,
                 fontWeight: 700,
-                cursor: "pointer"
+                cursor: "pointer",
+                maxWidth: 96,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap"
               }}
               title="Change customer name & phone for this table"
             >
@@ -1163,6 +1190,28 @@ function MenuContent() {
               <span style={styles.tableLabel} className="table-label">{floor.toUpperCase()}</span>
               <span style={styles.tableNumVal} className="table-num-val">TABLE {tableNumber || "—"}</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setShowStaffMenu(s => !s)}
+              aria-label="Staff menu"
+              style={{
+                background: "rgba(255,255,255,0.08)",
+                border: "1px solid rgba(255,255,255,0.22)",
+                color: "#fff",
+                borderRadius: 8,
+                width: 34,
+                height: 34,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+                fontSize: 18,
+                fontWeight: 800,
+                flexShrink: 0
+              }}
+            >
+              ☰
+            </button>
           </div>
         </div>
 
@@ -1895,6 +1944,60 @@ function MenuContent() {
         </div>
       )}
 
+      {/* STAFF HAMBURGER MENU MODAL */}
+      {showStaffMenu && (
+        <div style={styles.modalBackdrop} className="menu-modal-backdrop" onClick={() => setShowStaffMenu(false)}>
+          <div
+            style={{ ...styles.modalContent, maxWidth: 360, width: "92%" }}
+            className="menu-modal-content"
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={styles.modalHeader}>
+              <h3 style={styles.modalTitle}>Staff Profile</h3>
+              <button type="button" onClick={() => setShowStaffMenu(false)} style={styles.closeModalBtn}>×</button>
+            </div>
+            <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 12, padding: 14, marginBottom: 14 }}>
+              <div style={{ fontSize: 15, fontWeight: 900, color: "#0f172a" }}>👤 {waiterAuth.name}</div>
+              <div style={{ fontSize: 12.5, color: "#475569", marginTop: 4 }}>
+                Username: <strong>@{waiterAuth.username}</strong>
+              </div>
+              <div style={{ fontSize: 12, color: "#64748b", marginTop: 2, textTransform: "uppercase", fontWeight: 700 }}>
+                Role: {waiterAuth.role || "staff"}
+              </div>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStaffMenu(false);
+                  fetchWaiterKots(waiterAuth.name);
+                  setShowWaiterKotsModal(true);
+                }}
+                style={{
+                  width: "100%", padding: "11px 14px", borderRadius: 10, border: "1px solid #cbd5e1",
+                  background: "#f1f5f9", color: "#0f172a", fontWeight: 800, fontSize: 13.5, cursor: "pointer"
+                }}
+              >
+                View My KOTs ({waiterKots.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStaffMenu(false);
+                  handleWaiterLogout();
+                }}
+                style={{
+                  width: "100%", padding: "11px 14px", borderRadius: 10, border: "none",
+                  background: "#dc2626", color: "#ffffff", fontWeight: 900, fontSize: 13.5, cursor: "pointer"
+                }}
+              >
+                Logout
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* COMMON WAITER KOTs MODAL (ALL TABLES) */}
       {showWaiterKotsModal && (
         <div style={styles.modalBackdrop} className="menu-modal-backdrop" onClick={() => setShowWaiterKotsModal(false)}>
@@ -1906,7 +2009,7 @@ function MenuContent() {
             <div style={styles.modalHeader}>
               <div>
                 <h3 style={styles.modalTitle}>My KOTs (All Tables)</h3>
-                <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 2 }}>
+                <div style={{ fontSize: 12, color: "#475569", marginTop: 2, fontWeight: 600 }}>
                   Waiter: {waiterAuth?.name} · Live kitchen status
                 </div>
               </div>
@@ -1916,7 +2019,7 @@ function MenuContent() {
             <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap", alignItems: "center" }}>
               {[
                 { id: "all", label: `All (${waiterKots.length})` },
-                { id: "active", label: `Preparing (${waiterKots.filter(k => ["PENDING", "PREPARING"].includes(k.status)).length})` },
+                { id: "active", label: `Pending (${waiterKots.filter(k => ["PENDING", "PREPARING"].includes(k.status)).length})` },
                 { id: "prepared", label: `Prepared (${waiterKots.filter(k => k.status === "READY").length})` },
               ].map(t => (
                 <button
@@ -1924,12 +2027,12 @@ function MenuContent() {
                   type="button"
                   onClick={() => setWaiterKotFilter(t.id)}
                   style={{
-                    padding: "5px 10px",
+                    padding: "6px 11px",
                     borderRadius: 8,
-                    border: waiterKotFilter === t.id ? "1px solid #C9A84C" : "1px solid #374151",
-                    background: waiterKotFilter === t.id ? "rgba(201,168,76,0.18)" : "transparent",
-                    color: waiterKotFilter === t.id ? "#fbbf24" : "#d1d5db",
-                    fontSize: 11.5,
+                    border: waiterKotFilter === t.id ? "1.5px solid #b45309" : "1px solid #cbd5e1",
+                    background: waiterKotFilter === t.id ? "#fef3c7" : "#f8fafc",
+                    color: waiterKotFilter === t.id ? "#92400e" : "#334155",
+                    fontSize: 12,
                     fontWeight: 800,
                     cursor: "pointer"
                   }}
@@ -1940,7 +2043,7 @@ function MenuContent() {
               <button
                 type="button"
                 onClick={() => fetchWaiterKots(waiterAuth?.name)}
-                style={{ marginLeft: "auto", padding: "5px 10px", borderRadius: 8, border: "1px solid #374151", background: "transparent", color: "#9ca3af", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                style={{ marginLeft: "auto", padding: "6px 10px", borderRadius: 8, border: "1px solid #cbd5e1", background: "#f8fafc", color: "#334155", fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}
               >
                 ↻ Refresh
               </button>
@@ -1948,7 +2051,7 @@ function MenuContent() {
 
             <div style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 10, paddingRight: 2 }}>
               {waiterKotsLoading ? (
-                <div style={{ textAlign: "center", padding: 30, color: "#9ca3af", fontSize: 13 }}>Loading your KOTs...</div>
+                <div style={{ textAlign: "center", padding: 30, color: "#475569", fontSize: 13, fontWeight: 600 }}>Loading your KOTs...</div>
               ) : (() => {
                 const filtered = waiterKots.filter(k => {
                   if (waiterKotFilter === "active") return ["PENDING", "PREPARING"].includes(k.status);
@@ -1956,53 +2059,53 @@ function MenuContent() {
                   return true;
                 });
                 if (filtered.length === 0) {
-                  return <div style={{ textAlign: "center", padding: 30, color: "#9ca3af", fontSize: 13 }}>No KOTs found in this filter.</div>;
+                  return <div style={{ textAlign: "center", padding: 30, color: "#475569", fontSize: 13, fontWeight: 600 }}>No KOTs found in this filter.</div>;
                 }
                 return filtered.map(k => {
                   const st = k.status || "PENDING";
                   const badge = {
-                    PENDING: { text: "PENDING", bg: "rgba(245,158,11,0.16)", color: "#fbbf24" },
-                    PREPARING: { text: "PREPARING", bg: "rgba(56,189,248,0.18)", color: "#38bdf8" },
-                    READY: { text: "PREPARED ✓", bg: "rgba(16,185,129,0.22)", color: "#34d399" },
-                    SERVED: { text: "SERVED", bg: "rgba(168,85,247,0.18)", color: "#c084fc" },
-                    COMPLETED: { text: "COMPLETED", bg: "rgba(148,163,184,0.18)", color: "#cbd5e1" },
-                  }[st] || { text: st, bg: "rgba(148,163,184,0.18)", color: "#cbd5e1" };
+                    PENDING: { text: "PENDING", bg: "#fef3c7", color: "#92400e" },
+                    PREPARING: { text: "PREPARING", bg: "#e0f2fe", color: "#0369a1" },
+                    READY: { text: "PREPARED ✓", bg: "#d1fae5", color: "#065f46" },
+                    SERVED: { text: "SERVED", bg: "#f3e8ff", color: "#6b21a8" },
+                    COMPLETED: { text: "COMPLETED", bg: "#e2e8f0", color: "#334155" },
+                  }[st] || { text: st, bg: "#e2e8f0", color: "#334155" };
                   const prepText = k.prepDurationSec != null
                     ? (k.prepDurationSec < 60 ? `${k.prepDurationSec}s` : `${Math.floor(k.prepDurationSec / 60)}m ${k.prepDurationSec % 60}s`)
                     : null;
 
                   return (
                     <div key={k._id} style={{
-                      background: "rgba(255,255,255,0.04)",
-                      border: st === "READY" ? "1.5px solid #10b981" : "1px solid rgba(255,255,255,0.1)",
+                      background: st === "READY" ? "#f0fdf4" : "#f8fafc",
+                      border: st === "READY" ? "1.5px solid #10b981" : "1px solid #cbd5e1",
                       borderRadius: 10,
                       padding: 12
                     }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                        <div style={{ fontWeight: 900, fontSize: 13.5, color: "#fff" }}>
-                          TABLE {k.displayTableNo || k.tableNo} ({String(k.floor || "club").toUpperCase()}) · <span style={{ color: "#fbbf24" }}>{k.kotNo}</span>
+                        <div style={{ fontWeight: 900, fontSize: 13.5, color: "#0f172a" }}>
+                          TABLE {k.displayTableNo || k.tableNo} ({String(k.floor || "club").toUpperCase()}) · <span style={{ color: "#b45309" }}>{k.kotNo}</span>
                         </div>
-                        <span style={{ padding: "2px 8px", borderRadius: 6, fontSize: 10.5, fontWeight: 900, background: badge.bg, color: badge.color }}>
+                        <span style={{ padding: "3px 8px", borderRadius: 6, fontSize: 10.5, fontWeight: 900, background: badge.bg, color: badge.color }}>
                           {badge.text}
                         </span>
                       </div>
-                      <div style={{ fontSize: 11, color: "#9ca3af", marginBottom: 6, display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                      <div style={{ fontSize: 11.5, color: "#475569", fontWeight: 600, marginBottom: 8, display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
                         <span>👤 {k.waiterName || waiterAuth?.name}</span>
                         <span>
                           {new Date(k.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true })}
                           {prepText ? ` · Prep: ${prepText}` : ""}
                         </span>
                       </div>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                         {(k.items || []).map((it, idx) => (
                           <span key={idx} style={{
-                            background: it.prepared ? "rgba(16,185,129,0.2)" : "rgba(255,255,255,0.07)",
-                            border: it.prepared ? "1px solid rgba(16,185,129,0.45)" : "1px solid transparent",
+                            background: it.prepared ? "#d1fae5" : "#e2e8f0",
+                            border: it.prepared ? "1px solid #10b981" : "1px solid #cbd5e1",
                             borderRadius: 6,
-                            padding: "3px 8px",
+                            padding: "4px 8px",
                             fontSize: 11.5,
-                            color: it.prepared ? "#6ee7b7" : "#e5e7eb",
-                            fontWeight: 600
+                            color: it.prepared ? "#065f46" : "#1e293b",
+                            fontWeight: 700
                           }}>
                             {it.prepared ? "✓ " : ""}{it.name} ×{it.quantity}
                           </span>
