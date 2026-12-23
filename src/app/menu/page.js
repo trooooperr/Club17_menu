@@ -1127,34 +1127,6 @@ function MenuContent() {
             </span>
             <button
               type="button"
-              onClick={() => {
-                fetchWaiterKots(waiterAuth.name);
-                setShowWaiterKotsModal(true);
-              }}
-              style={{
-                background: waiterKots.some(k => k.status === "READY") ? "rgba(16,185,129,0.2)" : "rgba(255,255,255,0.08)",
-                border: waiterKots.some(k => k.status === "READY") ? "1px solid #10b981" : "1px solid rgba(255,255,255,0.22)",
-                color: waiterKots.some(k => k.status === "READY") ? "#34d399" : "#fff",
-                borderRadius: 8,
-                padding: "5px 9px",
-                fontSize: 11,
-                fontWeight: 800,
-                cursor: "pointer",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5
-              }}
-              title="View all KOTs you placed across all tables"
-            >
-              <span>My KOTs</span>
-              {waiterKots.filter(k => k.status === "READY").length > 0 && (
-                <span style={{ background: "#10b981", color: "#000", borderRadius: 99, padding: "1px 6px", fontSize: 10, fontWeight: 900 }}>
-                  {waiterKots.filter(k => k.status === "READY").length} Ready
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
               onClick={handleWaiterLogout}
               title="Logout waiter"
               style={{
@@ -2102,6 +2074,29 @@ function MenuContent() {
             <polyline points="10 9 9 9 8 9"></polyline>
           </svg>
           <span style={styles.navLabel}>Orders</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            fetchWaiterKots(waiterAuth.name);
+            setShowWaiterKotsModal(true);
+          }}
+          style={styles.navItem}
+          className={showWaiterKotsModal ? "active-tab-nav" : ""}
+        >
+          <div style={{ position: "relative" }}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={waiterKots.some(k => k.status === "READY") ? "#10b981" : "#666666"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 11l3 3L22 4"></path>
+              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+            </svg>
+            {waiterKots.filter(k => k.status === "READY").length > 0 && (
+              <span style={{ ...styles.badgeCount, backgroundColor: "#10b981", color: "#000" }}>
+                {waiterKots.filter(k => k.status === "READY").length}
+              </span>
+            )}
+          </div>
+          <span style={{ ...styles.navLabel, color: waiterKots.some(k => k.status === "READY") ? "#10b981" : undefined }}>My KOTs</span>
         </button>
       </nav>
     </div>
