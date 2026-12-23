@@ -73,6 +73,7 @@ export async function GET(req) {
         customerName: activeOrder ? activeOrder.customerName : "",
         customerMobile: activeOrder ? activeOrder.customerPhone : "",
         waiterName: session ? session.waiterName : "",
+        deviceId: session?.deviceId || "",
         activeCart: activeCart
       },
       activeOrder: activeOrder && isBusy ? {

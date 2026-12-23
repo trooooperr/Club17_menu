@@ -73,8 +73,9 @@ function getTableLock(tableNo) {
 export async function POST(req) {
   try {
     const body = await req.json();
-    const { tableNumber, customerName, customerMobile, items, waiterName } = body;
+    const { tableNumber, customerName, customerMobile, items, waiterName, deviceId } = body;
     const cleanWaiterName = String(waiterName || "").trim();
+    const cleanDeviceId = String(deviceId || "").trim();
     const orderFloor = ["maaistaa", "club", "rooftop"].includes(body.floor?.toLowerCase()) ? body.floor.toLowerCase() : "club";
 
     const hasClearItem = (items || []).some(
@@ -159,9 +160,23 @@ export async function POST(req) {
       status: { $ne: "COMPLETED" }
     });
 
-    // Validate that the incoming mobile matches the session's mobile (if set)
-    if (session && session.customerMobile && session.customerMobile !== cleanCustomerMobile && !isPOSOrder) {
-      return NextResponse.json({ success: false, error: "Session expired or device not authorized" }, { status: 400 });
+    // Strict busy-table lock: reject orders from another device or different waiter when table is already busy
+    if (session && !isPOSOrder) {
+      if (session.deviceId && cleanDeviceId && session.deviceId !== cleanDeviceId) {
+        return NextResponse.json(
+          { success: false, error: `Table ${tableNum} is currently busy on another device.` },
+          { status: 403 }
+        );
+      }
+      if (session.waiterName && cleanWaiterName && session.waiterName.toLowerCase().trim() !== cleanWaiterName.toLowerCase()) {
+        return NextResponse.json(
+          { success: false, error: `Table ${tableNum} is currently busy with ${session.waiterName}.` },
+          { status: 403 }
+        );
+      }
+      if (session.customerMobile && session.customerMobile !== cleanCustomerMobile) {
+        return NextResponse.json({ success: false, error: "Session expired or device not authorized" }, { status: 403 });
+      }
     }
 
     let order = null;
@@ -214,7 +229,8 @@ export async function POST(req) {
         orderType: "dine-in",
         pendingItems: [],
         customerMobile: cleanCustomerMobile,
-        customerName: cleanCustomerName
+        customerName: cleanCustomerName,
+        deviceId: cleanDeviceId
       });
 
       session = {

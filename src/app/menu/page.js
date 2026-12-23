@@ -37,6 +37,23 @@ function MenuContent() {
   const loadedScopeRef = useRef(null);
   const [recentTabletTables, setRecentTabletTables] = useState([]);
   const [serverGuest, setServerGuest] = useState(null);
+  const [serverTableWaiter, setServerTableWaiter] = useState("");
+  const [serverDeviceId, setServerDeviceId] = useState("");
+  const [deviceId, setDeviceId] = useState("");
+  const [checkingAddTable, setCheckingAddTable] = useState(false);
+
+  useEffect(() => {
+    try {
+      let id = localStorage.getItem("humtum_device_id");
+      if (!id) {
+        id = (typeof crypto !== "undefined" && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        localStorage.setItem("humtum_device_id", id);
+      }
+      setDeviceId(id);
+    } catch {}
+  }, []);
   const [waiters, setWaiters] = useState([]);
   const [waiterName, setWaiterName] = useState("");
   const [waiterAuth, setWaiterAuth] = useState(null);
@@ -444,6 +461,8 @@ function MenuContent() {
         prevTableStatusRef.current = newStatus;
 
         if (newStatus === "busy") {
+          setServerDeviceId(data.table.deviceId || "");
+          setServerTableWaiter(data.table.waiterName || "");
           if (data.table.customerName || data.table.customerMobile) {
             setServerGuest({
               name: data.table.customerName || "Table Guest",
@@ -463,6 +482,8 @@ function MenuContent() {
             setIsRegistered(false);
           }
         } else {
+          setServerDeviceId("");
+          setServerTableWaiter("");
           const keys = scopeKeys(storageScope);
           const regTime = parseInt(localStorage.getItem(keys.time) || "0", 10);
           const hasStaleGuest = !!(regTime && Date.now() - regTime > 30000);
@@ -628,6 +649,9 @@ function MenuContent() {
 
   // Add Item to Cart
   const handleAddToCart = (item) => {
+    if (tableNumber && tableStatus === "busy" && !isRegistered) {
+      return;
+    }
     if (!isRegistered) {
       setPendingItemToAdd(item);
       setShowRegisterModal(true);
@@ -829,6 +853,7 @@ function MenuContent() {
           customerMobile,
           waiterName: waiterName || "",
           floor,
+          deviceId,
           items: cart
         })
       });
@@ -1304,32 +1329,18 @@ function MenuContent() {
           })}
         </div>
         
-        {/* Real-time occupied table check banner */}
+        {/* Real-time occupied table strict lock */}
         {tableNumber && tableStatus === "busy" && !isRegistered && (
-          <div style={styles.occupiedBanner}>
-            <span>⚠️ Table is busy{serverGuest?.name ? ` (${serverGuest.name})` : ""}. Tap &quot;Cart&quot; to set customer or resume table guest.</span>
-            {serverGuest?.name && serverGuest?.mobile && (
-              <button
-                type="button"
-                onClick={() => {
-                  const keys = scopeKeys(storageScope);
-                  localStorage.setItem(keys.name, serverGuest.name);
-                  localStorage.setItem(keys.mobile, serverGuest.mobile);
-                  localStorage.setItem(keys.time, Date.now().toString());
-                  setCustomerName(serverGuest.name);
-                  setCustomerMobile(serverGuest.mobile);
-                  setIsRegistered(true);
-                  setShowRegisterModal(false);
-                }}
-                style={{
-                  marginLeft: 8, padding: "3px 8px", borderRadius: 6,
-                  border: "1px solid #f59e0b", background: "#f59e0b", color: "#000",
-                  fontSize: 11, fontWeight: 800, cursor: "pointer"
-                }}
-              >
-                Use {serverGuest.name}
-              </button>
-            )}
+          <div style={{
+            ...styles.occupiedBanner,
+            backgroundColor: "#7f1d1d",
+            borderColor: "#ef4444",
+            color: "#fecaca",
+            fontWeight: 700
+          }}>
+            <span>
+              🔒 Table {tableNumber} is busy{serverTableWaiter ? ` (Waiter: ${serverTableWaiter})` : ""}. Locked — cannot be opened or ordered from another device.
+            </span>
           </div>
         )}
       </header>
@@ -1722,8 +1733,35 @@ function MenuContent() {
         </div>
       )}
 
+      {/* STRICT BUSY TABLE LOCK OVERLAY FOR OTHER DEVICES */}
+      {tableNumber && tableStatus === "busy" && !isRegistered && !showAddTableModal && (
+        <div style={{ ...styles.modalBackdrop, zIndex: 9000 }} className="menu-modal-backdrop">
+          <div style={{ ...styles.modalContent, maxWidth: 400, width: "92%", textAlign: "center" }} className="menu-modal-content">
+            <div style={{ fontSize: 36, marginBottom: 8 }}>🔒</div>
+            <h3 style={{ ...styles.modalTitle, marginBottom: 6 }}>
+              Table {tableNumber} ({floor.toUpperCase()}) is Busy
+            </h3>
+            <p style={{ ...styles.modalDesc, marginBottom: 14 }}>
+              This table is currently active{serverTableWaiter ? ` with ${serverTableWaiter}` : ""}{serverGuest?.name ? ` (${serverGuest.name})` : ""} on another device. You cannot open or place orders on a busy table from this device.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setNewTableFloor(floor);
+                setNewTableInput("");
+                setAddTableError("");
+                setShowAddTableModal(true);
+              }}
+              style={styles.modalSubmitBtn}
+            >
+              Open Another Table
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* REGISTER MODAL OVERLAY (Slide up modal) */}
-      {showRegisterModal && (
+      {showRegisterModal && !(tableNumber && tableStatus === "busy" && !isRegistered) && (
         <div style={styles.modalBackdrop} className="menu-modal-backdrop">
           <div style={styles.modalContent} className="menu-modal-content">
             <div style={styles.modalHeader}>
@@ -1736,29 +1774,6 @@ function MenuContent() {
             <p style={styles.modalDesc}>
               Enter customer details specifically for Table {tableNumber || ""} ({floor.toUpperCase()}) to send KOTs.
             </p>
-
-            {serverGuest?.name && serverGuest?.mobile && (
-              <button
-                type="button"
-                onClick={() => {
-                  const keys = scopeKeys(storageScope);
-                  localStorage.setItem(keys.name, serverGuest.name);
-                  localStorage.setItem(keys.mobile, serverGuest.mobile);
-                  localStorage.setItem(keys.time, Date.now().toString());
-                  setCustomerName(serverGuest.name);
-                  setCustomerMobile(serverGuest.mobile);
-                  setIsRegistered(true);
-                  setShowRegisterModal(false);
-                }}
-                style={{
-                  width: "100%", marginBottom: 12, padding: "9px 12px", borderRadius: 10,
-                  border: "1.5px solid #f59e0b", background: "rgba(245,158,11,0.14)", color: "#fbbf24",
-                  fontSize: 12.5, fontWeight: 800, cursor: "pointer", textAlign: "center"
-                }}
-              >
-                Resume Existing Guest: {serverGuest.name} ({serverGuest.mobile})
-              </button>
-            )}
 
             <form onSubmit={handleRegister} style={styles.modalForm}>
               <div style={styles.formGroup}>
@@ -1836,13 +1851,33 @@ function MenuContent() {
               ))}
             </div>
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 const num = parseInt(newTableInput, 10);
                 if (!num || num < 1 || num > 200) {
                   setAddTableError("Enter a valid table number (1 - 200)");
                   return;
                 }
+                setCheckingAddTable(true);
+                setAddTableError("");
+                try {
+                  const statusRes = await fetch(`/api/pos/table-status?table=${num}&floor=${encodeURIComponent(newTableFloor)}`, { cache: "no-store" });
+                  const statusData = await statusRes.json().catch(() => ({}));
+                  const tbl = statusData?.table;
+                  const sameDevice = tbl?.deviceId && deviceId && tbl.deviceId === deviceId;
+                  const sameCustomerLocal = (() => {
+                    try {
+                      const localMob = localStorage.getItem(`humtum_cust_mobile_${newTableFloor}_t${num}`);
+                      return !!(localMob && tbl?.customerMobile && localMob === tbl.customerMobile);
+                    } catch { return false; }
+                  })();
+                  if (statusData?.success && tbl?.status === "busy" && !sameDevice && !sameCustomerLocal) {
+                    setAddTableError(`Table ${num} (${newTableFloor.toUpperCase()}) is already busy${tbl.waiterName ? ` with ${tbl.waiterName}` : ""} on another device.`);
+                    setCheckingAddTable(false);
+                    return;
+                  }
+                } catch {}
+                setCheckingAddTable(false);
                 setShowAddTableModal(false);
                 setAddTableError("");
                 router.push(`/menu?table=${num}&floor=${encodeURIComponent(newTableFloor)}&fresh=1`);
@@ -1864,8 +1899,8 @@ function MenuContent() {
                 />
                 {addTableError && <p style={styles.errorLabel}>{addTableError}</p>}
               </div>
-              <button type="submit" style={styles.modalSubmitBtn}>
-                Open Table &amp; Enter Customer Details
+              <button type="submit" disabled={checkingAddTable} style={styles.modalSubmitBtn}>
+                {checkingAddTable ? "Checking Table..." : "Open Table & Enter Customer Details"}
               </button>
             </form>
           </div>
