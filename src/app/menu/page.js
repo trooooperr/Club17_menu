@@ -1855,7 +1855,7 @@ function MenuContent() {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
             <div>
               <div style={{ fontSize: 11, fontWeight: 900, color: "#6ee7b7", textTransform: "uppercase", letterSpacing: 0.6 }}>
-                ✓ Order Prepared in Kitchen
+                ✓ {preparedPopup.itemOnly ? "Item Prepared in Kitchen" : "Order Prepared in Kitchen"}
               </div>
               <div style={{ fontSize: 16, fontWeight: 900, marginTop: 3 }}>
                 TABLE {preparedPopup.displayTableNo || preparedPopup.tableNo} ({String(preparedPopup.floor || "club").toUpperCase()}) · {preparedPopup.kotNo}
@@ -1995,8 +1995,16 @@ function MenuContent() {
                       </div>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
                         {(k.items || []).map((it, idx) => (
-                          <span key={idx} style={{ background: "rgba(255,255,255,0.07)", borderRadius: 6, padding: "3px 8px", fontSize: 11.5, color: "#e5e7eb", fontWeight: 600 }}>
-                            {it.name} ×{it.quantity}
+                          <span key={idx} style={{
+                            background: it.prepared ? "rgba(16,185,129,0.2)" : "rgba(255,255,255,0.07)",
+                            border: it.prepared ? "1px solid rgba(16,185,129,0.45)" : "1px solid transparent",
+                            borderRadius: 6,
+                            padding: "3px 8px",
+                            fontSize: 11.5,
+                            color: it.prepared ? "#6ee7b7" : "#e5e7eb",
+                            fontWeight: 600
+                          }}>
+                            {it.prepared ? "✓ " : ""}{it.name} ×{it.quantity}
                           </span>
                         ))}
                       </div>
