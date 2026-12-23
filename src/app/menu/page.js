@@ -142,6 +142,53 @@ function MenuContent() {
   const [errorMsg, setErrorMsg] = useState("");
   const [pendingItemToAdd, setPendingItemToAdd] = useState(null);
 
+  // Waiter Common KOTs & Kitchen Prepared Notification States
+  const [waiterKots, setWaiterKots] = useState([]);
+  const [waiterKotsLoading, setWaiterKotsLoading] = useState(false);
+  const [showWaiterKotsModal, setShowWaiterKotsModal] = useState(false);
+  const [waiterKotFilter, setWaiterKotFilter] = useState("all"); // all | active | prepared
+  const [preparedPopup, setPreparedPopup] = useState(null);
+
+  const playWaiterChime = () => {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.value = 880;
+      osc.type = "sine";
+      gain.gain.setValueAtTime(0.3, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.6);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.6);
+    } catch {}
+  };
+
+  const fetchWaiterKots = async (wName = waiterAuth?.name || waiterName) => {
+    const targetName = String(wName || "").trim();
+    if (!targetName) return;
+    try {
+      setWaiterKotsLoading(true);
+      const res = await fetch(`/api/pos/waiter-kots?waiterName=${encodeURIComponent(targetName)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.kots)) {
+        setWaiterKots(data.kots);
+      }
+    } catch (err) {
+      console.error("Failed to fetch waiter KOTs:", err);
+    } finally {
+      setWaiterKotsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (waiterAuth?.name) {
+      fetchWaiterKots(waiterAuth.name);
+    }
+  }, [waiterAuth?.name]);
+
   // Parse table parameter and load per-table customer details, cart & active order from localStorage
   useEffect(() => {
     const scope = storageScope;
@@ -452,12 +499,35 @@ function MenuContent() {
       if (tableNumber) {
         fetchTableAndOrderStatus();
       }
+      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
+    });
+
+    socket.on("KOT_PREPARED", (payload) => {
+      const myName = String(waiterAuth?.name || waiterName || "").trim().toLowerCase();
+      const kotWaiter = String(payload?.waiterName || "").trim().toLowerCase();
+      if (myName && kotWaiter === myName) {
+        playWaiterChime();
+        setPreparedPopup(payload);
+      }
+      if (myName) fetchWaiterKots(myName);
+    });
+
+    socket.on("KOT_STATUS_UPDATED", () => {
+      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
+    });
+
+    socket.on("KOT_UPDATED", () => {
+      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
+    });
+
+    socket.on("NEW_KOT", () => {
+      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
     });
 
     return () => {
       socket.disconnect();
     };
-  }, [tableNumber, customerMobile, floor]);
+  }, [tableNumber, customerMobile, floor, waiterAuth?.name]);
 
   useEffect(() => {
     fetchMenu();
@@ -1055,6 +1125,34 @@ function MenuContent() {
             >
               👤 {waiterAuth.name}
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                fetchWaiterKots(waiterAuth.name);
+                setShowWaiterKotsModal(true);
+              }}
+              style={{
+                background: waiterKots.some(k => k.status === "READY") ? "rgba(16,185,129,0.2)" : "rgba(255,255,255,0.08)",
+                border: waiterKots.some(k => k.status === "READY") ? "1px solid #10b981" : "1px solid rgba(255,255,255,0.22)",
+                color: waiterKots.some(k => k.status === "READY") ? "#34d399" : "#fff",
+                borderRadius: 8,
+                padding: "5px 9px",
+                fontSize: 11,
+                fontWeight: 800,
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5
+              }}
+              title="View all KOTs you placed across all tables"
+            >
+              <span>My KOTs</span>
+              {waiterKots.filter(k => k.status === "READY").length > 0 && (
+                <span style={{ background: "#10b981", color: "#000", borderRadius: 99, padding: "1px 6px", fontSize: 10, fontWeight: 900 }}>
+                  {waiterKots.filter(k => k.status === "READY").length} Ready
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={handleWaiterLogout}
@@ -1762,6 +1860,179 @@ function MenuContent() {
             <p style={styles.successBodyText}>
               Your order has been sent to the kitchen &amp; bar print queues. Table {tableNumber} is now active.
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* KITCHEN PREPARED POPUP NOTIFICATION FOR WAITER */}
+      {preparedPopup && (
+        <div style={{
+          position: "fixed",
+          top: 16,
+          left: "50%",
+          transform: "translateX(-50%)",
+          zIndex: 9999,
+          width: "min(92vw, 440px)",
+          background: "#064e3b",
+          border: "2px solid #10b981",
+          borderRadius: 14,
+          padding: "14px 16px",
+          color: "#fff",
+          boxShadow: "0 12px 32px rgba(0,0,0,0.45)"
+        }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 900, color: "#6ee7b7", textTransform: "uppercase", letterSpacing: 0.6 }}>
+                ✓ Order Prepared in Kitchen
+              </div>
+              <div style={{ fontSize: 16, fontWeight: 900, marginTop: 3 }}>
+                TABLE {preparedPopup.displayTableNo || preparedPopup.tableNo} ({String(preparedPopup.floor || "club").toUpperCase()}) · {preparedPopup.kotNo}
+              </div>
+              <div style={{ fontSize: 12, color: "#d1fae5", marginTop: 4 }}>
+                {(preparedPopup.items || []).map(i => `${i.name} ×${i.quantity}`).join(", ")}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPreparedPopup(null)}
+              style={{ background: "none", border: "none", color: "#a7f3d0", fontSize: 18, cursor: "pointer", fontWeight: 900 }}
+            >
+              ×
+            </button>
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <button
+              type="button"
+              onClick={() => {
+                setPreparedPopup(null);
+                fetchWaiterKots(waiterAuth?.name);
+                setShowWaiterKotsModal(true);
+              }}
+              style={{ flex: 1, padding: "7px 10px", borderRadius: 8, border: "none", background: "#10b981", color: "#000", fontWeight: 900, fontSize: 12, cursor: "pointer" }}
+            >
+              View All My KOTs
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreparedPopup(null)}
+              style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.25)", background: "transparent", color: "#fff", fontWeight: 700, fontSize: 12, cursor: "pointer" }}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* COMMON WAITER KOTs MODAL (ALL TABLES) */}
+      {showWaiterKotsModal && (
+        <div style={styles.modalBackdrop} className="menu-modal-backdrop" onClick={() => setShowWaiterKotsModal(false)}>
+          <div
+            style={{ ...styles.modalContent, maxWidth: 540, width: "94%", maxHeight: "86vh", display: "flex", flexDirection: "column" }}
+            className="menu-modal-content"
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={styles.modalHeader}>
+              <div>
+                <h3 style={styles.modalTitle}>My KOTs (All Tables)</h3>
+                <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 2 }}>
+                  Waiter: {waiterAuth?.name} · Live kitchen status
+                </div>
+              </div>
+              <button type="button" onClick={() => setShowWaiterKotsModal(false)} style={styles.closeModalBtn}>×</button>
+            </div>
+
+            <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap", alignItems: "center" }}>
+              {[
+                { id: "all", label: `All (${waiterKots.length})` },
+                { id: "active", label: `Preparing (${waiterKots.filter(k => ["PENDING", "PREPARING"].includes(k.status)).length})` },
+                { id: "prepared", label: `Prepared (${waiterKots.filter(k => k.status === "READY").length})` },
+              ].map(t => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setWaiterKotFilter(t.id)}
+                  style={{
+                    padding: "5px 10px",
+                    borderRadius: 8,
+                    border: waiterKotFilter === t.id ? "1px solid #C9A84C" : "1px solid #374151",
+                    background: waiterKotFilter === t.id ? "rgba(201,168,76,0.18)" : "transparent",
+                    color: waiterKotFilter === t.id ? "#fbbf24" : "#d1d5db",
+                    fontSize: 11.5,
+                    fontWeight: 800,
+                    cursor: "pointer"
+                  }}
+                >
+                  {t.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => fetchWaiterKots(waiterAuth?.name)}
+                style={{ marginLeft: "auto", padding: "5px 10px", borderRadius: 8, border: "1px solid #374151", background: "transparent", color: "#9ca3af", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+              >
+                ↻ Refresh
+              </button>
+            </div>
+
+            <div style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 10, paddingRight: 2 }}>
+              {waiterKotsLoading ? (
+                <div style={{ textAlign: "center", padding: 30, color: "#9ca3af", fontSize: 13 }}>Loading your KOTs...</div>
+              ) : (() => {
+                const filtered = waiterKots.filter(k => {
+                  if (waiterKotFilter === "active") return ["PENDING", "PREPARING"].includes(k.status);
+                  if (waiterKotFilter === "prepared") return k.status === "READY";
+                  return true;
+                });
+                if (filtered.length === 0) {
+                  return <div style={{ textAlign: "center", padding: 30, color: "#9ca3af", fontSize: 13 }}>No KOTs found in this filter.</div>;
+                }
+                return filtered.map(k => {
+                  const st = k.status || "PENDING";
+                  const badge = {
+                    PENDING: { text: "PENDING", bg: "rgba(245,158,11,0.16)", color: "#fbbf24" },
+                    PREPARING: { text: "PREPARING", bg: "rgba(56,189,248,0.18)", color: "#38bdf8" },
+                    READY: { text: "PREPARED ✓", bg: "rgba(16,185,129,0.22)", color: "#34d399" },
+                    SERVED: { text: "SERVED", bg: "rgba(168,85,247,0.18)", color: "#c084fc" },
+                    COMPLETED: { text: "COMPLETED", bg: "rgba(148,163,184,0.18)", color: "#cbd5e1" },
+                  }[st] || { text: st, bg: "rgba(148,163,184,0.18)", color: "#cbd5e1" };
+                  const prepText = k.prepDurationSec != null
+                    ? (k.prepDurationSec < 60 ? `${k.prepDurationSec}s` : `${Math.floor(k.prepDurationSec / 60)}m ${k.prepDurationSec % 60}s`)
+                    : null;
+
+                  return (
+                    <div key={k._id} style={{
+                      background: "rgba(255,255,255,0.04)",
+                      border: st === "READY" ? "1.5px solid #10b981" : "1px solid rgba(255,255,255,0.1)",
+                      borderRadius: 10,
+                      padding: 12
+                    }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                        <div style={{ fontWeight: 900, fontSize: 13.5, color: "#fff" }}>
+                          TABLE {k.displayTableNo || k.tableNo} ({String(k.floor || "club").toUpperCase()}) · <span style={{ color: "#fbbf24" }}>{k.kotNo}</span>
+                        </div>
+                        <span style={{ padding: "2px 8px", borderRadius: 6, fontSize: 10.5, fontWeight: 900, background: badge.bg, color: badge.color }}>
+                          {badge.text}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11, color: "#9ca3af", marginBottom: 6, display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                        <span>👤 {k.waiterName || waiterAuth?.name}</span>
+                        <span>
+                          {new Date(k.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true })}
+                          {prepText ? ` · Prep: ${prepText}` : ""}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                        {(k.items || []).map((it, idx) => (
+                          <span key={idx} style={{ background: "rgba(255,255,255,0.07)", borderRadius: 6, padding: "3px 8px", fontSize: 11.5, color: "#e5e7eb", fontWeight: 600 }}>
+                            {it.name} ×{it.quantity}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
           </div>
         </div>
       )}
