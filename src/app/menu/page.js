@@ -461,7 +461,8 @@ function MenuContent() {
         prevTableStatusRef.current = newStatus;
 
         if (newStatus === "busy") {
-          setServerDeviceId(data.table.deviceId || "");
+          const remoteDev = data.table.deviceId || "";
+          setServerDeviceId(remoteDev);
           setServerTableWaiter(data.table.waiterName || "");
           if (data.table.customerName || data.table.customerMobile) {
             setServerGuest({
@@ -474,11 +475,12 @@ function MenuContent() {
           if (data.table.waiterName && !waiterName) {
             setWaiterName(data.table.waiterName);
           }
-          // If customer matches local session, keep them active
-          if (customerMobile && data.table.customerMobile === customerMobile) {
+          const myDev = deviceId || (typeof window !== "undefined" ? localStorage.getItem("humtum_device_id") : "") || "";
+          if (remoteDev && myDev && remoteDev !== myDev) {
+            setIsRegistered(false);
+          } else if (customerMobile && data.table.customerMobile === customerMobile) {
             setIsRegistered(true);
           } else if (customerMobile && data.table.customerMobile && data.table.customerMobile !== customerMobile) {
-            // Table occupied by a different customer — prompt waiter/guest
             setIsRegistered(false);
           }
         } else {
@@ -883,7 +885,12 @@ function MenuContent() {
   // Calculate items sum
   const cartItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const cartTotalAmount = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const isDifferentCustomer = tableStatus === "busy" && !isRegistered;
+  const isLockedByOtherDevice = Boolean(
+    tableNumber &&
+    tableStatus === "busy" &&
+    (!isRegistered || (serverDeviceId && deviceId && serverDeviceId !== deviceId))
+  );
+  const isDifferentCustomer = isLockedByOtherDevice;
 
   // Get categories from settings or fall back to unique categories from menuItems
   const availableCategoriesForTab = (() => {
@@ -1330,7 +1337,7 @@ function MenuContent() {
         </div>
         
         {/* Real-time occupied table strict lock */}
-        {tableNumber && tableStatus === "busy" && !isRegistered && (
+        {isLockedByOtherDevice && (
           <div style={{
             ...styles.occupiedBanner,
             backgroundColor: "#7f1d1d",
@@ -1734,7 +1741,7 @@ function MenuContent() {
       )}
 
       {/* STRICT BUSY TABLE LOCK OVERLAY FOR OTHER DEVICES */}
-      {tableNumber && tableStatus === "busy" && !isRegistered && !showAddTableModal && (
+      {isLockedByOtherDevice && !showAddTableModal && (
         <div style={{ ...styles.modalBackdrop, zIndex: 9000 }} className="menu-modal-backdrop">
           <div style={{ ...styles.modalContent, maxWidth: 400, width: "92%", textAlign: "center" }} className="menu-modal-content">
             <div style={{ fontSize: 36, marginBottom: 8 }}>🔒</div>
@@ -1761,7 +1768,7 @@ function MenuContent() {
       )}
 
       {/* REGISTER MODAL OVERLAY (Slide up modal) */}
-      {showRegisterModal && !(tableNumber && tableStatus === "busy" && !isRegistered) && (
+      {showRegisterModal && !isLockedByOtherDevice && (
         <div style={styles.modalBackdrop} className="menu-modal-backdrop">
           <div style={styles.modalContent} className="menu-modal-content">
             <div style={styles.modalHeader}>
@@ -1866,6 +1873,7 @@ function MenuContent() {
                   const tbl = statusData?.table;
                   const sameDevice = tbl?.deviceId && deviceId && tbl.deviceId === deviceId;
                   const sameCustomerLocal = (() => {
+                    if (tbl?.deviceId && deviceId && tbl.deviceId !== deviceId) return false;
                     try {
                       const localMob = localStorage.getItem(`humtum_cust_mobile_${newTableFloor}_t${num}`);
                       return !!(localMob && tbl?.customerMobile && localMob === tbl.customerMobile);

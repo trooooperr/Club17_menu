@@ -177,6 +177,13 @@ export async function POST(req) {
       if (session.customerMobile && session.customerMobile !== cleanCustomerMobile) {
         return NextResponse.json({ success: false, error: "Session expired or device not authorized" }, { status: 403 });
       }
+      if (!session.deviceId && cleanDeviceId) {
+        await conn.db.collection("tablesessions").updateOne(
+          { _id: session._id },
+          { $set: { deviceId: cleanDeviceId } }
+        );
+        session.deviceId = cleanDeviceId;
+      }
     }
 
     let order = null;
