@@ -950,10 +950,12 @@ function MenuContent() {
       selectedSubCategory.toLowerCase().trim() === "all" ||
       (item.category && selectedSubCategory && item.category.toLowerCase().trim() === selectedSubCategory.toLowerCase().trim());
 
-    // 3. Search query check
-    const matchesSearch =
-      item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.desc.toLowerCase().includes(searchQuery.toLowerCase());
+    // 3. Search query check (name, description, or POS shortcut)
+    const q = searchQuery.toLowerCase().trim();
+    const matchesSearch = !q ||
+      item.name.toLowerCase().includes(q) ||
+      (item.desc && item.desc.toLowerCase().includes(q)) ||
+      (item.shortcut && item.shortcut.toLowerCase().includes(q));
 
     // 4. Diet / Alcohol check
     let matchesDiet = true;
@@ -970,6 +972,15 @@ function MenuContent() {
     }
 
     return matchesTab && matchesSubCategory && matchesSearch && matchesDiet;
+  }).sort((a, b) => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return 0;
+    const aExact = (a.shortcut || "").toLowerCase() === q ? 1 : 0;
+    const bExact = (b.shortcut || "").toLowerCase() === q ? 1 : 0;
+    if (aExact !== bExact) return bExact - aExact;
+    const aStarts = (a.shortcut || "").toLowerCase().startsWith(q) ? 1 : 0;
+    const bStarts = (b.shortcut || "").toLowerCase().startsWith(q) ? 1 : 0;
+    return bStarts - aStarts;
   });
 
   const isVegItem = (item) => {
@@ -1366,7 +1377,7 @@ function MenuContent() {
                 </svg>
                 <input
                   type="text"
-                  placeholder="Search dishes or drinks..."
+                  placeholder="Search dishes, drinks, or shortcut..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   style={styles.searchInput}
