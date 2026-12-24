@@ -452,7 +452,7 @@ function MenuContent() {
   const fetchTableAndOrderStatus = async () => {
     if (!tableNumber) return;
     try {
-      const res = await fetch(`/api/pos/table-status?table=${tableNumber}&floor=${encodeURIComponent(floor || "club")}`);
+      const res = await fetch(`/api/pos/table-status?table=${tableNumber}&floor=${encodeURIComponent(floor || "club")}`, { cache: "no-store" });
       const data = await res.json();
       if (data.success) {
         const prevStatus = prevTableStatusRef.current;
@@ -527,7 +527,7 @@ function MenuContent() {
   // Socket.IO integration for live updates without refresh
   useEffect(() => {
     const socket = io(POS_SOCKET_URL, {
-      transports: ["websocket"]
+      transports: ["websocket", "polling"]
     });
 
     socket.on("connect", () => {
@@ -552,6 +552,8 @@ function MenuContent() {
       if (tableNumber) {
         fetchTableAndOrderStatus();
       }
+      const wName = waiterAuth?.name || waiterName;
+      if (wName) fetchWaiterKots(wName, true);
     });
 
     socket.on("TABLE_UPDATED", () => {
@@ -587,26 +589,35 @@ function MenuContent() {
     });
 
     socket.on("KOT_UPDATED", () => {
-      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
+      if (tableNumber) fetchTableAndOrderStatus();
+      const wName = waiterAuth?.name || waiterName;
+      if (wName) fetchWaiterKots(wName, true);
     });
 
     socket.on("KOT_PRINTED", () => {
-      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
+      if (tableNumber) fetchTableAndOrderStatus();
+      const wName = waiterAuth?.name || waiterName;
+      if (wName) fetchWaiterKots(wName, true);
     });
 
-    socket.on("KOT_DELETED", () => {
+    socket.on("KOT_DELETED", (payload) => {
+      if (payload?.kotId) {
+        setWaiterKots(prev => prev.filter(k => String(k._id) !== String(payload.kotId)));
+      }
       if (tableNumber) fetchTableAndOrderStatus();
-      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
+      const wName = waiterAuth?.name || waiterName;
+      if (wName) fetchWaiterKots(wName, true);
     });
 
     socket.on("NEW_KOT", () => {
-      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
+      const wName = waiterAuth?.name || waiterName;
+      if (wName) fetchWaiterKots(wName, true);
     });
 
     return () => {
       socket.disconnect();
     };
-  }, [tableNumber, customerMobile, floor, waiterAuth?.name]);
+  }, [tableNumber, customerMobile, floor, waiterAuth?.name, waiterName]);
 
   useEffect(() => {
     fetchMenu();
