@@ -590,6 +590,15 @@ function MenuContent() {
       if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
     });
 
+    socket.on("KOT_PRINTED", () => {
+      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
+    });
+
+    socket.on("KOT_DELETED", () => {
+      if (tableNumber) fetchTableAndOrderStatus();
+      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
+    });
+
     socket.on("NEW_KOT", () => {
       if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
     });

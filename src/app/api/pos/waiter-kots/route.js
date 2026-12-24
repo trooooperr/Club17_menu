@@ -47,7 +47,8 @@ export async function GET(req) {
     const boundary = getISTBusinessDayBoundary();
 
     const query = {
-      createdAt: { $gte: boundary }
+      createdAt: { $gte: boundary },
+      printCount: { $gt: 0 }
     };
 
     if (waiterName && waiterName.toLowerCase() !== "all") {
