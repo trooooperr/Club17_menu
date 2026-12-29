@@ -213,7 +213,11 @@ export async function GET(req) {
           continue;
         }
 
-        const cleanPrice = parseFloat((inv.price || 0).toString().replace(/[^0-9.]/g, "")) || 0;
+        const basePrice = parseFloat((inv.price || 0).toString().replace(/[^0-9.]/g, "")) || 0;
+        const floorPrice = inv.floorPrices?.[floor];
+        const cleanPrice = (floorPrice !== undefined && floorPrice !== null && !isNaN(floorPrice) && Number(floorPrice) > 0)
+          ? Number(floorPrice)
+          : basePrice;
         const isAlcohol = inv.isAlcoholic || inv.isAlcohol || false;
 
         barItems.push({
