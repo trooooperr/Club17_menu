@@ -129,18 +129,35 @@ export async function GET(req) {
       }
     }
 
+    function getInvParentLinks(inv) {
+      if (!inv) return [];
+      if (Array.isArray(inv.parentLinks) && inv.parentLinks.length > 0) {
+        return inv.parentLinks.map(pl => ({
+          id: typeof pl.inventoryId === "object" ? pl.inventoryId?._id?.toString() : pl.inventoryId?.toString(),
+          qty: Number(pl.deductionQty) > 0 ? Number(pl.deductionQty) : 1
+        })).filter(x => x.id);
+      }
+      if (inv.linkInventoryId) {
+        const id = typeof inv.linkInventoryId === "object" ? inv.linkInventoryId._id?.toString() : inv.linkInventoryId?.toString();
+        if (id) return [{ id, qty: Number(inv.stockDeductionQty) > 0 ? Number(inv.stockDeductionQty) : 1 }];
+      }
+      return [];
+    }
+
     function isItemActive(inv) {
       if (!inv) return false;
-      if (inv.isAvailable === false || inv.available === false) return false;
-      if (inv.linkInventoryId) {
-        const parentIdStr = typeof inv.linkInventoryId === "object"
-          ? inv.linkInventoryId._id?.toString()
-          : inv.linkInventoryId?.toString();
-        const parent = parentIdStr ? inventoryById.get(parentIdStr) : null;
-        if (parent && (parent.isAvailable === false || parent.available === false)) {
-          return false;
-        }
+      if (inv.isAvailable === false) return false;
+      const links = getInvParentLinks(inv);
+      if (links.length > 0) {
+        return links.every(pl => {
+          const parent = inventoryById.get(pl.id);
+          if (!parent) return true;
+          if (parent.isAvailable === false) return false;
+          if (parent.trackStock !== false) return (Number(parent.stock) || 0) >= pl.qty;
+          return true;
+        });
       }
+      if (inv.available === false) return false;
       return true;
     }
 
@@ -148,18 +165,19 @@ export async function GET(req) {
       if (!inv) return 0;
       if (inv.trackStock === false) return undefined;
 
-      if (inv.linkInventoryId) {
-        const parentIdStr = typeof inv.linkInventoryId === "object"
-          ? inv.linkInventoryId._id?.toString()
-          : inv.linkInventoryId?.toString();
-        const parent = parentIdStr ? inventoryById.get(parentIdStr) : null;
-        if (parent) {
-          if (parent.trackStock === false) return undefined;
+      const links = getInvParentLinks(inv);
+      if (links.length > 0) {
+        let minServings = Infinity;
+        for (const pl of links) {
+          const parent = inventoryById.get(pl.id);
+          if (!parent) continue;
+          if (parent.trackStock === false) continue;
           const parentStock = typeof parent.stock === "number" ? parent.stock : 0;
-          const reqQty = Number(inv.stockDeductionQty) > 0 ? Number(inv.stockDeductionQty) : 1;
-          if (parentStock <= 0 || parentStock < reqQty) return 0;
-          return Math.floor(parentStock / reqQty);
+          if (parentStock <= 0 || parentStock < pl.qty) return 0;
+          const servings = Math.floor(parentStock / pl.qty);
+          if (servings < minServings) minServings = servings;
         }
+        return minServings === Infinity ? undefined : Math.max(0, minServings);
       }
 
       if (typeof inv.stock === "number") {
