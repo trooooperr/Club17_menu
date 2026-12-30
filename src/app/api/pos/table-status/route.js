@@ -34,10 +34,38 @@ export async function GET(req) {
       });
     }
 
-    // Count KOTs for this order to determine if session is real
-    let kotCount = 0;
+    // Fetch KOTs for this order to get the live, authoritative list of ordered items (including POS-added KOTs)
+    let orderKots = [];
     if (activeOrder) {
-      kotCount = await conn.db.collection("kots").countDocuments({ orderId: activeOrder._id });
+      orderKots = await conn.db.collection("kots").find({ orderId: activeOrder._id }).toArray();
+    }
+    const kotCount = orderKots.length;
+
+    let mergedOrderItems = [];
+    if (orderKots.length > 0) {
+      const itemMap = new Map();
+      for (const kot of orderKots) {
+        if (!Array.isArray(kot.items)) continue;
+        for (const it of kot.items) {
+          const cleanName = String(it.name || "").trim();
+          const price = Number(it.price) || 0;
+          const qty = Number(it.quantity) || 1;
+          const key = `${cleanName.toLowerCase()}___${price}`;
+          if (itemMap.has(key)) {
+            itemMap.get(key).quantity += qty;
+          } else {
+            itemMap.set(key, {
+              name: cleanName,
+              price,
+              quantity: qty,
+              department: it.department || "kitchen"
+            });
+          }
+        }
+      }
+      mergedOrderItems = Array.from(itemMap.values());
+    } else if (activeOrder && Array.isArray(activeOrder.items)) {
+      mergedOrderItems = activeOrder.items;
     }
 
     // Map pending items to include menuItemId as string
@@ -78,7 +106,7 @@ export async function GET(req) {
       },
       activeOrder: activeOrder && isBusy ? {
         orderId: activeOrder._id.toString(),
-        items: activeOrder.items || [],
+        items: mergedOrderItems,
         totalAmount: activeOrder.grandTotal || 0,
         createdAt: activeOrder.createdAt
       } : null
