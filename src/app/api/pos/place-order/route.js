@@ -174,7 +174,12 @@ export async function POST(req) {
           { status: 403 }
         );
       }
-      if (session.customerMobile && session.customerMobile !== cleanCustomerMobile) {
+      const isSameDevice = !!(session.deviceId && cleanDeviceId && session.deviceId === cleanDeviceId);
+      const isSameWaiter = !!(session.waiterName && cleanWaiterName && session.waiterName.toLowerCase().trim() === cleanWaiterName.toLowerCase());
+      const normPhone10 = (p) => String(p || "").replace(/\D/g, "").slice(-10);
+      const sessionPhone10 = normPhone10(session.customerMobile);
+      const reqPhone10 = normPhone10(cleanCustomerMobile);
+      if (!isSameDevice && !isSameWaiter && sessionPhone10 && reqPhone10 && sessionPhone10 !== reqPhone10) {
         return NextResponse.json({ success: false, error: "Session expired or device not authorized" }, { status: 403 });
       }
       if (!session.deviceId && cleanDeviceId) {
