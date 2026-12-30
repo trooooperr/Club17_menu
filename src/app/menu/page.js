@@ -481,8 +481,23 @@ function MenuContent() {
             setWaiterName(data.table.waiterName);
           }
           const myDev = deviceId || (typeof window !== "undefined" ? localStorage.getItem("humtum_device_id") : "") || "";
+          const myWaiter = String(waiterAuth?.name || waiterName || "").trim().toLowerCase();
+          const remoteWaiter = String(data.table.waiterName || "").trim().toLowerCase();
+          const isSameDevice = !!(remoteDev && myDev && remoteDev === myDev);
+          const isSameWaiter = !!(myWaiter && remoteWaiter && myWaiter === remoteWaiter && (!remoteDev || remoteDev === myDev));
+
           if (remoteDev && myDev && remoteDev !== myDev) {
             setIsRegistered(false);
+          } else if (isSameDevice || isSameWaiter) {
+            setIsRegistered(true);
+            if (data.table.customerMobile && data.table.customerMobile !== customerMobile) {
+              setCustomerMobile(data.table.customerMobile);
+              try { localStorage.setItem(scopeKeys(storageScope).mobile, data.table.customerMobile); } catch {}
+            }
+            if (data.table.customerName && data.table.customerName !== customerName) {
+              setCustomerName(data.table.customerName);
+              try { localStorage.setItem(scopeKeys(storageScope).name, data.table.customerName); } catch {}
+            }
           } else if (customerMobile && data.table.customerMobile === customerMobile) {
             setIsRegistered(true);
           } else if (customerMobile && data.table.customerMobile && data.table.customerMobile !== customerMobile) {
@@ -804,7 +819,8 @@ function MenuContent() {
         floor: floor || "club",
         customerName: trimmedName,
         customerMobile: trimmedMobile,
-        waiterName: waiterName || ""
+        waiterName: waiterName || "",
+        deviceId: deviceId || (typeof window !== "undefined" ? localStorage.getItem("humtum_device_id") : "") || ""
       })
     })
       .then(res => res.json())

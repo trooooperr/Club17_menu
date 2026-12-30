@@ -76,8 +76,9 @@ async function broadcastTableSessionUpdate(tableNum, floor = "club") {
 export async function POST(req) {
   try {
     const body = await req.json();
-    const { tableNumber, customerName, customerMobile, waiterName } = body;
+    const { tableNumber, customerName, customerMobile, waiterName, deviceId } = body;
     const cleanWaiterName = String(waiterName || "").trim();
+    const cleanDeviceId = String(deviceId || "").trim();
     const rawFloor = (body.floor || "club").toLowerCase();
     const orderFloor = ["maaistaa", "club", "rooftop"].includes(rawFloor) ? rawFloor : "club";
 
@@ -163,7 +164,8 @@ export async function POST(req) {
         orderType: "dine-in",
         pendingItems: [],
         customerMobile: customerMobile.trim(),
-        customerName: customerName.trim()
+        customerName: customerName.trim(),
+        ...(cleanDeviceId ? { deviceId: cleanDeviceId } : {})
       });
 
       session = {
@@ -180,6 +182,7 @@ export async function POST(req) {
         customerName: customerName.trim(),
         customerMobile: customerMobile.trim(),
         ...(cleanWaiterName ? { waiterName: cleanWaiterName } : {}),
+        ...(cleanDeviceId ? { deviceId: cleanDeviceId } : {}),
         lastActivityAt: new Date()
       };
       await conn.db.collection("tablesessions").updateOne(
