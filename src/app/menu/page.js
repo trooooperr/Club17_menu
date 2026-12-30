@@ -957,29 +957,32 @@ function MenuContent() {
     }
   }, [availableCategoriesForTab, selectedSubCategory]);
 
-  // Filter menu items by active tab and sub-category
+  // Filter menu items by active tab and sub-category (when searching, show both Food & Drinks)
   const displayedItems = menuItems.filter((item) => {
-    // 1. Tab check
-    const matchesTab =
-      activeTab === "kitchen"
-        ? item.menuSection === "kitchen"
-        : item.menuSection === "bar";
+    const q = searchQuery.toLowerCase().trim();
+    const isSearching = q.length > 0;
+
+    // 1. Tab check (bypassed when searching so Food & Drinks both appear)
+    const matchesTab = isSearching
+      ? (item.menuSection === "kitchen" || item.menuSection === "bar")
+      : (activeTab === "kitchen"
+          ? item.menuSection === "kitchen"
+          : item.menuSection === "bar");
         
-    // 2. Subcategory check (POS category)
-    const matchesSubCategory =
+    // 2. Subcategory check (POS category, bypassed when searching)
+    const matchesSubCategory = isSearching ||
       selectedSubCategory.toLowerCase().trim() === "all" ||
       (item.category && selectedSubCategory && item.category.toLowerCase().trim() === selectedSubCategory.toLowerCase().trim());
 
     // 3. Search query check (name, description, or POS shortcut)
-    const q = searchQuery.toLowerCase().trim();
     const matchesSearch = !q ||
       item.name.toLowerCase().includes(q) ||
       (item.desc && item.desc.toLowerCase().includes(q)) ||
       (item.shortcut && item.shortcut.toLowerCase().includes(q));
 
-    // 4. Diet / Alcohol check
+    // 4. Diet / Alcohol check (bypassed when searching so all matching food & drinks show)
     let matchesDiet = true;
-    if (dietFilter !== "all") {
+    if (!isSearching && dietFilter !== "all") {
       if (dietFilter === "veg") {
         matchesDiet = item.badge === "Veg";
       } else if (dietFilter === "non-veg") {
