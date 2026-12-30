@@ -56,45 +56,21 @@ function getISTBusinessDateString(date = new Date()) {
 }
 
 async function broadcastTableSessionUpdate(tableNum, floor = "club") {
-  try {
-    const socketUrl = process.env.POS_SOCKET_URL || process.env.NEXT_PUBLIC_POS_SOCKET_URL || "http://localhost:3000";
-    const { io } = await import("socket.io-client");
-    const tempSocket = io(socketUrl, {
-      transports: ["websocket"],
-      reconnection: false,
-      timeout: 3000
-    });
-
-    await new Promise((resolve) => {
-      tempSocket.on("connect", () => {
-        tempSocket.emit("admin-broadcast", {
-          event: "TABLE_SESSION_UPDATED",
-          tableNumber: tableNum,
-          tableNo: tableNum,
-          floor
-        });
-        tempSocket.emit("admin-broadcast", {
-          event: "TABLE_UPDATED",
-          tableNumber: tableNum,
-          tableNo: tableNum,
-          floor
-        });
-        setTimeout(() => {
-          tempSocket.disconnect();
-          resolve();
-        }, 200);
-      });
-
-      tempSocket.on("connect_error", () => {
-        resolve();
-      });
-
-      // Timeout fallback
-      setTimeout(resolve, 3500);
-    });
-  } catch (err) {
-    console.error("Failed to broadcast TABLE_SESSION_UPDATED:", err?.message || err);
-  }
+  const { broadcastToPosServers } = await import("@/lib/posUrls");
+  await broadcastToPosServers([
+    {
+      event: "TABLE_SESSION_UPDATED",
+      tableNumber: tableNum,
+      tableNo: tableNum,
+      floor
+    },
+    {
+      event: "TABLE_UPDATED",
+      tableNumber: tableNum,
+      tableNo: tableNum,
+      floor
+    }
+  ]);
 }
 
 export async function POST(req) {

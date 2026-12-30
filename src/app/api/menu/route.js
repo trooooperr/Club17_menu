@@ -43,29 +43,33 @@ export async function GET(req) {
       console.warn("Failed to connect to POS database, checking POS API:", posErr.message);
     }
 
-    // If POS DB direct connection failed, fetch from live POS public API
+    // If POS DB direct connection failed, fetch from live POS public API (try all configured POS URLs)
     if (!isPOS) {
-      try {
-        const posApiUrl = process.env.NEXT_PUBLIC_POS_SOCKET_URL || "https://club17.onrender.com";
-        const posRes = await fetch(`${posApiUrl}/api/public/menu?floor=${floor}`, {
-          cache: "no-store",
-          headers: { "Accept": "application/json" }
-        });
-        if (posRes.ok) {
-          const posData = await posRes.json();
-          if (posData?.success && (posData.menuItems?.length > 0 || posData.inventories?.length > 0)) {
-            rawMenuItems = posData.menuItems || [];
-            rawInventories = posData.inventories || [];
-            inventoryCategories = posData.inventoryCategories || [];
-            menuCategories = posData.floorConfig?.[floor]?.menuCategories || posData.menuCategories || [];
-            if (Array.isArray(posData.waiters) && posData.waiters.length > 0) {
-              waitersList = posData.waiters;
+      const { getPosSocketUrls } = await import("@/lib/posUrls");
+      const posUrls = getPosSocketUrls("https://club17.onrender.com");
+      for (const posApiUrl of posUrls) {
+        try {
+          const posRes = await fetch(`${posApiUrl}/api/public/menu?floor=${floor}`, {
+            cache: "no-store",
+            headers: { "Accept": "application/json" }
+          });
+          if (posRes.ok) {
+            const posData = await posRes.json();
+            if (posData?.success && (posData.menuItems?.length > 0 || posData.inventories?.length > 0)) {
+              rawMenuItems = posData.menuItems || [];
+              rawInventories = posData.inventories || [];
+              inventoryCategories = posData.inventoryCategories || [];
+              menuCategories = posData.floorConfig?.[floor]?.menuCategories || posData.menuCategories || [];
+              if (Array.isArray(posData.waiters) && posData.waiters.length > 0) {
+                waitersList = posData.waiters;
+              }
+              isPOS = true;
+              break;
             }
-            isPOS = true;
           }
+        } catch (apiErr) {
+          console.warn(`Failed to fetch menu from POS public API (${posApiUrl}):`, apiErr.message);
         }
-      } catch (apiErr) {
-        console.warn("Failed to fetch menu from POS public API:", apiErr.message);
       }
     }
 

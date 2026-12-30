@@ -518,45 +518,19 @@ export async function POST(req) {
  * so the print dialog opens automatically. Fires-and-forgets, never blocks the response.
  */
 async function broadcastNewKOT(tableNum, kotNo, kotId, floor = "club") {
-  try {
-    const socketUrl = process.env.POS_SOCKET_URL || process.env.NEXT_PUBLIC_POS_SOCKET_URL || "http://localhost:3000";
-    const { io } = await import("socket.io-client");
-    const tempSocket = io(socketUrl, {
-      transports: ["websocket"],
-      reconnection: false,
-      timeout: 3000
-    });
-
-    await new Promise((resolve) => {
-      tempSocket.on("connect", () => {
-        tempSocket.emit("admin-broadcast", {
-          event: "NEW_KOT",
-          tableNumber: tableNum,
-          floor,
-          kotNo,
-          kotId: kotId ? kotId.toString() : undefined
-        });
-        tempSocket.emit("admin-broadcast", {
-          event: "TABLE_SESSION_UPDATED",
-          tableNo: tableNum,
-          floor
-        });
-        setTimeout(() => {
-          tempSocket.disconnect();
-          resolve();
-        }, 200);
-      });
-
-      tempSocket.on("connect_error", (err) => {
-        console.warn("[Socket Broadcaster] Connection error:", err?.message || err);
-        resolve();
-      });
-
-      // Timeout fallback
-      setTimeout(resolve, 3500);
-    });
-  } catch (err) {
-    // Non-critical: log but don't block the order
-    console.error("Failed to broadcast NEW_KOT:", err?.message || err);
-  }
+  const { broadcastToPosServers } = await import("@/lib/posUrls");
+  await broadcastToPosServers([
+    {
+      event: "NEW_KOT",
+      tableNumber: tableNum,
+      floor,
+      kotNo,
+      kotId: kotId ? kotId.toString() : undefined
+    },
+    {
+      event: "TABLE_SESSION_UPDATED",
+      tableNo: tableNum,
+      floor
+    }
+  ]);
 }

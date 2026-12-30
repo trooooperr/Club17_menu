@@ -182,29 +182,17 @@ export async function POST(req) {
     }
 
     // Broadcast live cart update to POS so items show immediately before KOT is sent
-    try {
-      const socketUrl = process.env.POS_SOCKET_URL || process.env.NEXT_PUBLIC_POS_SOCKET_URL || "http://localhost:3000";
-      const { io } = await import("socket.io-client");
-      const tempSocket = io(socketUrl, {
-        transports: ["websocket"],
-        reconnection: false,
-        timeout: 2500
-      });
-      await new Promise((resolve) => {
-        tempSocket.on("connect", () => {
-          tempSocket.emit("admin-broadcast", {
-            event: "TABLE_SESSION_UPDATED",
-            tableNo: tableNum,
-            floor: orderFloor
-          });
-          setTimeout(() => { tempSocket.disconnect(); resolve(); }, 150);
-        });
-        tempSocket.on("connect_error", () => resolve());
-        setTimeout(resolve, 2500);
-      });
-    } catch {
-      // non-blocking
-    }
+    const { broadcastToPosServers } = await import("@/lib/posUrls");
+    await broadcastToPosServers(
+      [
+        {
+          event: "TABLE_SESSION_UPDATED",
+          tableNo: tableNum,
+          floor: orderFloor
+        }
+      ],
+      2500
+    );
 
     return NextResponse.json({
       success: true,

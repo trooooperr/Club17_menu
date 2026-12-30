@@ -4,7 +4,12 @@ import { useEffect, useState, useRef, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { io } from "socket.io-client";
 
-const POS_SOCKET_URL = process.env.NEXT_PUBLIC_POS_SOCKET_URL || (typeof window !== "undefined" ? window.location.origin : "");
+const POS_SOCKET_URLS = String(
+  process.env.NEXT_PUBLIC_POS_SOCKET_URL || (typeof window !== "undefined" ? window.location.origin : "")
+)
+  .split(",")
+  .map((u) => u.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
 
 const formatPrice = (priceVal) => {
   if (!priceVal) return "";
@@ -524,98 +529,105 @@ function MenuContent() {
     }
   };
 
-  // Socket.IO integration for live updates without refresh
+  // Socket.IO integration for live updates without refresh (supports 1 or multiple comma-separated POS URLs)
   useEffect(() => {
-    const socket = io(POS_SOCKET_URL, {
-      transports: ["websocket", "polling"]
-    });
+    const urls = POS_SOCKET_URLS.length > 0
+      ? POS_SOCKET_URLS
+      : (typeof window !== "undefined" ? [window.location.origin] : []);
+    const sockets = urls.map((url) => {
+      const socket = io(url, {
+        transports: ["websocket", "polling"]
+      });
 
-    socket.on("connect", () => {
-      console.log("Connected to POS Socket.IO");
-      if (tableNumber) {
-        socket.emit("join-table", tableNumber);
-      }
-    });
+      socket.on("connect", () => {
+        console.log("Connected to POS Socket.IO:", url);
+        if (tableNumber) {
+          socket.emit("join-table", tableNumber);
+        }
+      });
 
-    socket.on("REFRESH_MENU", () => {
-      console.log("REFRESH_MENU received, updating menu...");
-      fetchMenu();
-    });
+      socket.on("REFRESH_MENU", () => {
+        console.log("REFRESH_MENU received, updating menu...");
+        fetchMenu();
+      });
 
-    socket.on("INVENTORY_UPDATED", () => {
-      console.log("INVENTORY_UPDATED received, updating menu...");
-      fetchMenu();
-    });
+      socket.on("INVENTORY_UPDATED", () => {
+        console.log("INVENTORY_UPDATED received, updating menu...");
+        fetchMenu();
+      });
 
-    socket.on("TABLE_SESSION_UPDATED", () => {
-      console.log("TABLE_SESSION_UPDATED received, updating status...");
-      if (tableNumber) {
-        fetchTableAndOrderStatus();
-      }
-      const wName = waiterAuth?.name || waiterName;
-      if (wName) fetchWaiterKots(wName, true);
-    });
+      socket.on("TABLE_SESSION_UPDATED", () => {
+        console.log("TABLE_SESSION_UPDATED received, updating status...");
+        if (tableNumber) {
+          fetchTableAndOrderStatus();
+        }
+        const wName = waiterAuth?.name || waiterName;
+        if (wName) fetchWaiterKots(wName, true);
+      });
 
-    socket.on("TABLE_UPDATED", () => {
-      console.log("TABLE_UPDATED received, updating status...");
-      if (tableNumber) {
-        fetchTableAndOrderStatus();
-      }
-    });
+      socket.on("TABLE_UPDATED", () => {
+        console.log("TABLE_UPDATED received, updating status...");
+        if (tableNumber) {
+          fetchTableAndOrderStatus();
+        }
+      });
 
-    socket.on("ORDER_COMPLETED", (payload) => {
-      // Only clear if event matches THIS table/floor (never wipe other tables on waiter tablet)
-      if (payload?.tableNo && tableNumber && Number(payload.tableNo) !== Number(tableNumber)) return;
-      if (payload?.floor && payload.floor.toLowerCase() !== floor) return;
-      console.log("ORDER_COMPLETED received for current table, refreshing status...");
-      if (tableNumber) {
-        fetchTableAndOrderStatus();
-      }
-      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
-    });
+      socket.on("ORDER_COMPLETED", (payload) => {
+        // Only clear if event matches THIS table/floor (never wipe other tables on waiter tablet)
+        if (payload?.tableNo && tableNumber && Number(payload.tableNo) !== Number(tableNumber)) return;
+        if (payload?.floor && payload.floor.toLowerCase() !== floor) return;
+        console.log("ORDER_COMPLETED received for current table, refreshing status...");
+        if (tableNumber) {
+          fetchTableAndOrderStatus();
+        }
+        if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
+      });
 
-    socket.on("KOT_PREPARED", (payload) => {
-      const myName = String(waiterAuth?.name || waiterName || "").trim().toLowerCase();
-      const kotWaiter = String(payload?.waiterName || "").trim().toLowerCase();
-      if (myName && kotWaiter === myName) {
-        playWaiterChime();
-        setPreparedPopup(payload);
-      }
-      if (myName) fetchWaiterKots(myName);
-    });
+      socket.on("KOT_PREPARED", (payload) => {
+        const myName = String(waiterAuth?.name || waiterName || "").trim().toLowerCase();
+        const kotWaiter = String(payload?.waiterName || "").trim().toLowerCase();
+        if (myName && kotWaiter === myName) {
+          playWaiterChime();
+          setPreparedPopup(payload);
+        }
+        if (myName) fetchWaiterKots(myName);
+      });
 
-    socket.on("KOT_STATUS_UPDATED", () => {
-      if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
-    });
+      socket.on("KOT_STATUS_UPDATED", () => {
+        if (waiterAuth?.name) fetchWaiterKots(waiterAuth.name);
+      });
 
-    socket.on("KOT_UPDATED", () => {
-      if (tableNumber) fetchTableAndOrderStatus();
-      const wName = waiterAuth?.name || waiterName;
-      if (wName) fetchWaiterKots(wName, true);
-    });
+      socket.on("KOT_UPDATED", () => {
+        if (tableNumber) fetchTableAndOrderStatus();
+        const wName = waiterAuth?.name || waiterName;
+        if (wName) fetchWaiterKots(wName, true);
+      });
 
-    socket.on("KOT_PRINTED", () => {
-      if (tableNumber) fetchTableAndOrderStatus();
-      const wName = waiterAuth?.name || waiterName;
-      if (wName) fetchWaiterKots(wName, true);
-    });
+      socket.on("KOT_PRINTED", () => {
+        if (tableNumber) fetchTableAndOrderStatus();
+        const wName = waiterAuth?.name || waiterName;
+        if (wName) fetchWaiterKots(wName, true);
+      });
 
-    socket.on("KOT_DELETED", (payload) => {
-      if (payload?.kotId) {
-        setWaiterKots(prev => prev.filter(k => String(k._id) !== String(payload.kotId)));
-      }
-      if (tableNumber) fetchTableAndOrderStatus();
-      const wName = waiterAuth?.name || waiterName;
-      if (wName) fetchWaiterKots(wName, true);
-    });
+      socket.on("KOT_DELETED", (payload) => {
+        if (payload?.kotId) {
+          setWaiterKots(prev => prev.filter(k => String(k._id) !== String(payload.kotId)));
+        }
+        if (tableNumber) fetchTableAndOrderStatus();
+        const wName = waiterAuth?.name || waiterName;
+        if (wName) fetchWaiterKots(wName, true);
+      });
 
-    socket.on("NEW_KOT", () => {
-      const wName = waiterAuth?.name || waiterName;
-      if (wName) fetchWaiterKots(wName, true);
+      socket.on("NEW_KOT", () => {
+        const wName = waiterAuth?.name || waiterName;
+        if (wName) fetchWaiterKots(wName, true);
+      });
+
+      return socket;
     });
 
     return () => {
-      socket.disconnect();
+      sockets.forEach((s) => s.disconnect());
     };
   }, [tableNumber, customerMobile, floor, waiterAuth?.name, waiterName]);
 

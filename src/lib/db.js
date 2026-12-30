@@ -163,54 +163,13 @@ async function getPersistentSocket() {
 }
 
 export async function broadcastMenuRefresh() {
-  try {
-    const socket = await getPersistentSocket();
-    if (socket && socket.connected) {
-      socket.emit("admin-broadcast", { event: "REFRESH_MENU" });
-      console.log("[Socket Broadcaster] Emitted REFRESH_MENU instantly.");
-    } else {
-      // Fallback temp socket connection
-      const socketUrl = process.env.NEXT_PUBLIC_POS_SOCKET_URL || (typeof window !== "undefined" ? window.location.origin : "https://humtumbar.in");
-      const { io } = await import("socket.io-client");
-      const tempSocket = io(socketUrl, {
-        transports: ["websocket"],
-        reconnection: false,
-        timeout: 1000
-      });
-    }
-  } catch (err) {
-    console.error("Failed to broadcast REFRESH_MENU:", err.message);
-  }
+  const { broadcastToPosServers } = await import("./posUrls");
+  await broadcastToPosServers([{ event: "REFRESH_MENU" }], 1500);
 }
 
 async function broadcastTableReset(tableNum) {
-  try {
-    const socket = await getPersistentSocket();
-    if (socket && socket.connected) {
-      socket.emit("admin-broadcast", {
-        event: "ORDER_COMPLETED",
-        tableNumber: tableNum
-      });
-      console.log(`[Socket Broadcaster] Emitted ORDER_COMPLETED for Table ${tableNum} instantly.`);
-    } else {
-      const socketUrl = process.env.NEXT_PUBLIC_POS_SOCKET_URL || (typeof window !== "undefined" ? window.location.origin : "https://humtumbar.in");
-      const { io } = await import("socket.io-client");
-      const tempSocket = io(socketUrl, {
-        transports: ["websocket"],
-        reconnection: false,
-        timeout: 1000
-      });
-      tempSocket.on("connect", () => {
-        tempSocket.emit("admin-broadcast", {
-          event: "ORDER_COMPLETED",
-          tableNumber: tableNum
-        });
-        setTimeout(() => tempSocket.disconnect(), 100);
-      });
-    }
-  } catch (err) {
-    console.error("Failed to broadcast ORDER_COMPLETED:", err.message);
-  }
+  const { broadcastToPosServers } = await import("./posUrls");
+  await broadcastToPosServers([{ event: "ORDER_COMPLETED", tableNumber: tableNum }], 1500);
 }
 
 function startInventoryWatch(conn) {

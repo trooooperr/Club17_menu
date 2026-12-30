@@ -228,40 +228,11 @@ export async function POST(req) {
  * This fires-and-forgets so it never blocks the billing response.
  */
 async function broadcastTableReset(tableNum) {
-  try {
-    const socketUrl = process.env.NEXT_PUBLIC_POS_SOCKET_URL || "http://localhost:3000";
-    // Dynamically import socket.io-client to avoid SSR issues
-    const { io } = await import("socket.io-client");
-    const tempSocket = io(socketUrl, {
-      transports: ["websocket"],
-      reconnection: false,
-      timeout: 3000
-    });
-
-    await new Promise((resolve) => {
-      tempSocket.on("connect", () => {
-        // Emit ORDER_COMPLETED to all rooms (server should broadcast this to all)
-        tempSocket.emit("admin-broadcast", {
-          event: "ORDER_COMPLETED",
-          tableNumber: tableNum
-        });
-        // Small delay to ensure message is sent before disconnect
-        setTimeout(() => {
-          tempSocket.disconnect();
-          resolve();
-        }, 200);
-      });
-
-      // If connection fails, don't block
-      tempSocket.on("connect_error", () => {
-        resolve();
-      });
-
-      // Timeout fallback
-      setTimeout(resolve, 3500);
-    });
-  } catch (err) {
-    // Non-critical: log but don't fail the billing request
-    console.error("Failed to broadcast ORDER_COMPLETED:", err?.message || err);
-  }
+  const { broadcastToPosServers } = await import("@/lib/posUrls");
+  await broadcastToPosServers([
+    {
+      event: "ORDER_COMPLETED",
+      tableNumber: tableNum
+    }
+  ]);
 }
