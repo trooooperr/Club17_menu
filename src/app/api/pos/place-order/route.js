@@ -126,27 +126,72 @@ export async function POST(req) {
       // ── Stock Validation Check ──
     const barItemsToCheck = hasClearItem ? [] : items.filter(item => item.menuSection === "bar" || item.category === "drinks");
     if (barItemsToCheck.length > 0) {
+      const parentUsage = new Map(); // parentId -> cumulative required qty in parent units
       for (const barItem of barItemsToCheck) {
         const itemNameLower = (barItem.name || "").toLowerCase().trim();
+        const escapedName = itemNameLower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const invItem = await conn.db.collection("inventories").findOne({
-          name: { $regex: new RegExp(`^${itemNameLower}$`, "i") }
+          name: { $regex: new RegExp(`^${escapedName}$`, "i") }
         });
         
         if (invItem && invItem.trackStock !== false) {
           const reqQty = parseInt(barItem.quantity) || 1;
-          const currentStock = typeof invItem.stock === "number" ? invItem.stock : 0;
-          
-          if (currentStock < reqQty) {
-            if (currentStock <= 0) {
-              return NextResponse.json({
-                success: false,
-                error: `${barItem.name} is completely out of stock.`
-              }, { status: 400 });
-            } else {
-              return NextResponse.json({
-                success: false,
-                error: `Only ${currentStock} quantity left for ${barItem.name}. Please adjust your order (tried to order ${reqQty}).`
-              }, { status: 400 });
+          const links = Array.isArray(invItem.parentLinks) && invItem.parentLinks.length > 0
+            ? invItem.parentLinks
+                .map(pl => ({
+                  id: typeof pl.inventoryId === "object" ? pl.inventoryId?._id?.toString() : pl.inventoryId?.toString(),
+                  qty: Number(pl.deductionQty) > 0 ? Number(pl.deductionQty) : 1
+                }))
+                .filter(x => x.id)
+            : (invItem.linkInventoryId
+                ? [{
+                    id: typeof invItem.linkInventoryId === "object" ? invItem.linkInventoryId._id?.toString() : invItem.linkInventoryId?.toString(),
+                    qty: Number(invItem.stockDeductionQty) > 0 ? Number(invItem.stockDeductionQty) : 1
+                  }].filter(x => x.id)
+                : []);
+
+          if (links.length > 0) {
+            let minServings = Infinity;
+            for (const pl of links) {
+              let parent = null;
+              try {
+                parent = await conn.db.collection("inventories").findOne({ _id: new ObjectId(pl.id) });
+              } catch {}
+              if (!parent || parent.trackStock === false) continue;
+              const parentStock = typeof parent.stock === "number" ? parent.stock : 0;
+              const alreadyUsed = parentUsage.get(pl.id) || 0;
+              const remainingParentStock = Math.max(0, parentStock - alreadyUsed);
+              const servings = Math.floor((remainingParentStock + 1e-6) / pl.qty);
+              if (servings < minServings) minServings = servings;
+              parentUsage.set(pl.id, alreadyUsed + pl.qty * reqQty);
+            }
+            if (minServings !== Infinity && minServings < reqQty) {
+              if (minServings <= 0) {
+                return NextResponse.json({
+                  success: false,
+                  error: `${barItem.name} is completely out of stock.`
+                }, { status: 400 });
+              } else {
+                return NextResponse.json({
+                  success: false,
+                  error: `Only ${minServings} quantity left for ${barItem.name}. Please adjust your order (tried to order ${reqQty}).`
+                }, { status: 400 });
+              }
+            }
+          } else {
+            const currentStock = typeof invItem.stock === "number" ? invItem.stock : 0;
+            if (currentStock < reqQty) {
+              if (currentStock <= 0) {
+                return NextResponse.json({
+                  success: false,
+                  error: `${barItem.name} is completely out of stock.`
+                }, { status: 400 });
+              } else {
+                return NextResponse.json({
+                  success: false,
+                  error: `Only ${currentStock} quantity left for ${barItem.name}. Please adjust your order (tried to order ${reqQty}).`
+                }, { status: 400 });
+              }
             }
           }
         }
