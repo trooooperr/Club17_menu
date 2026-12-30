@@ -24,8 +24,8 @@ function getISTBusinessDayBoundary() {
   let day = dateParts.day;
   let hour = dateParts.hour;
 
-  // If before 5 AM IST, the business day started yesterday
-  if (hour < 5) {
+  // If before 7 AM IST, the business day started yesterday
+  if (hour < 7) {
     const tempDate = new Date(Date.UTC(year, month, day));
     tempDate.setUTCDate(tempDate.getUTCDate() - 1);
     year = tempDate.getUTCFullYear();
@@ -35,7 +35,7 @@ function getISTBusinessDayBoundary() {
 
   const monthStr = String(month + 1).padStart(2, '0');
   const dayStr = String(day).padStart(2, '0');
-  const isoStr = `${year}-${monthStr}-${dayStr}T05:00:00.000+05:30`;
+  const isoStr = `${year}-${monthStr}-${dayStr}T07:00:00.000+05:30`;
   return new Date(isoStr);
 }
 
@@ -46,7 +46,7 @@ function getISTBusinessDateString(date = new Date()) {
   let month = istTime.getUTCMonth();
   let dateVal = istTime.getUTCDate();
   let hour = istTime.getUTCHours();
-  if (hour < 5) {
+  if (hour < 7) {
     const prevDay = new Date(Date.UTC(year, month, dateVal - 1));
     year = prevDay.getUTCFullYear();
     month = prevDay.getUTCMonth();

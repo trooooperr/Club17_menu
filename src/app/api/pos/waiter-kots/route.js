@@ -19,7 +19,7 @@ function getISTBusinessDateStr(now = new Date()) {
   let day = dateParts.day;
   const hour = dateParts.hour;
 
-  if (hour < 5) {
+  if (hour < 7) {
     const tempDate = new Date(Date.UTC(year, month, day));
     tempDate.setUTCDate(tempDate.getUTCDate() - 1);
     year = tempDate.getUTCFullYear();
@@ -34,7 +34,7 @@ function getISTBusinessDateStr(now = new Date()) {
 
 function getISTBusinessDayBoundary() {
   const dateStr = getISTBusinessDateStr(new Date());
-  return new Date(`${dateStr}T05:00:00.000+05:30`);
+  return new Date(`${dateStr}T07:00:00.000+05:30`);
 }
 
 export async function GET(req) {

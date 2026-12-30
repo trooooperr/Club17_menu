@@ -9,7 +9,7 @@ function getISTBusinessDateString(date = new Date()) {
   let month = istTime.getUTCMonth();
   let dateVal = istTime.getUTCDate();
   let hour = istTime.getUTCHours();
-  if (hour < 5) {
+  if (hour < 7) {
     const prevDay = new Date(Date.UTC(year, month, dateVal - 1));
     year = prevDay.getUTCFullYear();
     month = prevDay.getUTCMonth();

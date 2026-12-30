@@ -3,7 +3,7 @@ function getEffectiveBusinessDate(inputDate = new Date()) {
   const d = new Date(inputDate);
   const istTime = new Date(d.getTime() + 5.5 * 60 * 60 * 1000);
   const istHour = istTime.getUTCHours();
-  if (istHour < 5) {
+  if (istHour < 7) {
     return new Date(d.getTime() - 24 * 60 * 60 * 1000);
   }
   return d;

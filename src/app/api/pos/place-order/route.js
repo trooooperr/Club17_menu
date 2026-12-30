@@ -21,8 +21,8 @@ function getISTBusinessDateStr(now = new Date()) {
   let day = dateParts.day;
   let hour = dateParts.hour;
 
-  // If before 5 AM IST, the business day started yesterday
-  if (hour < 5) {
+  // If before 7 AM IST, the business day started yesterday
+  if (hour < 7) {
     const tempDate = new Date(Date.UTC(year, month, day));
     tempDate.setUTCDate(tempDate.getUTCDate() - 1);
     year = tempDate.getUTCFullYear();
@@ -38,7 +38,7 @@ function getISTBusinessDateStr(now = new Date()) {
 function getISTBusinessDayBoundary() {
   const now = new Date();
   const dateStr = getISTBusinessDateStr(now);
-  const isoStr = `${dateStr}T05:00:00.000+05:30`;
+  const isoStr = `${dateStr}T07:00:00.000+05:30`;
   return new Date(isoStr);
 }
 
@@ -360,7 +360,7 @@ export async function POST(req) {
       }
     }
 
-    // Generate KOT number based on daily 5 AM boundary in IST
+    // Generate KOT number based on daily 7 AM boundary in IST
     const boundary = getISTBusinessDayBoundary();
     const boundaryDateStr = getISTBusinessDateStr();
 
