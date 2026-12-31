@@ -198,12 +198,25 @@ export async function POST(req) {
       }
     }
 
-    // Check if table has an active session on THIS floor
+    // Check if table has an active session on THIS floor (prefer unsplit session matching String(tableNum))
     let session = await conn.db.collection("tablesessions").findOne({
       tableNo: tableNum,
       floor: orderFloor,
-      status: { $ne: "COMPLETED" }
+      status: { $ne: "COMPLETED" },
+      $or: [
+        { displayTableNo: String(tableNum) },
+        { displayTableNo: "" },
+        { displayTableNo: null },
+        { displayTableNo: { $exists: false } }
+      ]
     });
+    if (!session) {
+      session = await conn.db.collection("tablesessions").findOne({
+        tableNo: tableNum,
+        floor: orderFloor,
+        status: { $ne: "COMPLETED" }
+      });
+    }
 
     // Strict busy-table lock: reject orders from another device or different waiter when table is already busy
     if (session && !isPOSOrder) {
